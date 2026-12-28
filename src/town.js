@@ -1309,6 +1309,71 @@ export function createWesternTown() {
     return { streamNorm: minNorm, halfW: bestHalfW };
   }
 
+  // Eastern dense forest biome factor (on the green plain east of center, north of river)
+  function getEastForestFactor(wx, wz) {
+    const eastRamp = smoothstep(35, 250, wx);
+    if (eastRamp <= 0.001) return 0;
+    return eastRamp * getValleyGrassFactor(wx, wz);
+  }
+
+  // Western gentle hills with a winding switchback serpentine trail to the summit
+  const WEST_SERPENTINE_CURVE = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-475, 0, -110),
+    new THREE.Vector3(-615, 0, -165),
+    new THREE.Vector3(-755, 0, -210),
+    new THREE.Vector3(-770, 0, -268),
+    new THREE.Vector3(-630, 0, -310),
+    new THREE.Vector3(-505, 0, -352),
+    new THREE.Vector3(-512, 0, -408),
+    new THREE.Vector3(-645, 0, -432),
+    new THREE.Vector3(-745, 0, -472),
+    new THREE.Vector3(-718, 0, -525),
+    new THREE.Vector3(-625, 0, -548),
+  ]);
+  const SERPENTINE_SAMPLES = 96;
+  const serpentinePts = [];
+  for (let i = 0; i <= SERPENTINE_SAMPLES; i++) {
+    const p = WEST_SERPENTINE_CURVE.getPointAt(i / SERPENTINE_SAMPLES);
+    serpentinePts.push([p.x, p.z]);
+  }
+  const SERPENTINE_HALF_W = 5.4;
+
+  function getSerpentineInfo(wx, wz) {
+    // Fast bbox rejection
+    if (wx > -455 || wx < -805 || wz > -90 || wz < -575) {
+      return { serpNorm: 999, halfW: SERPENTINE_HALF_W };
+    }
+    let minNorm = 999;
+    for (let i = 0; i < serpentinePts.length - 1; i++) {
+      const ax = serpentinePts[i][0];
+      const az = serpentinePts[i][1];
+      const bx = serpentinePts[i + 1][0];
+      const bz = serpentinePts[i + 1][1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const lenSq = dx * dx + dz * dz || 1;
+      const t = THREE.MathUtils.clamp(((wx - ax) * dx + (wz - az) * dz) / lenSq, 0, 1);
+      const d = Math.hypot(wx - (ax + dx * t), wz - (az + dz * t));
+      const n = d / SERPENTINE_HALF_W;
+      if (n < minNorm) minNorm = n;
+    }
+    return { serpNorm: minNorm, halfW: SERPENTINE_HALF_W };
+  }
+
+  function sampleWestHillBonus(wx, wz) {
+    if (wx > -290 || wz > 120) return 0;
+    // Main broad gentle hill centered around the upper serpentine switchbacks
+    const dMain = Math.hypot((wx + 635) / 245, (wz + 470) / 235);
+    const mainHill = Math.exp(-dMain * dMain * 1.45) * 18.5;
+    // Secondary softer shoulder hill further southwest
+    const dShoulder = Math.hypot((wx + 710) / 185, (wz + 195) / 175);
+    const shoulderHill = Math.exp(-dShoulder * dShoulder * 1.6) * 8.5;
+    // Soft ridge north of the summit
+    const dNorth = Math.hypot((wx + 555) / 195, (wz + 650) / 160);
+    const northHill = Math.exp(-dNorth * dNorth * 1.55) * 12.0;
+    return mainHill + shoulderHill + northHill;
+  }
+
   function sampleTerrainBaseY(wx, wz) {
     const r = Math.hypot(wx, wz);
     const ang = Math.atan2(wz, wx);
@@ -1341,6 +1406,9 @@ export function createWesternTown() {
         8.6) *
       beyondFade;
 
+    // 1c. Gentle rideable western hills (climbed by the winding serpentine switchbacks)
+    const westHillH = sampleWestHillBonus(wx, wz) * beyondFade * smoothstep(riverForHills.rCenterZ + 10, riverForHills.rCenterZ - 70, wz);
+
     // 2. Massive mountain ring (~355m from village on every side)
     const distFromRing = Math.abs(r - ringRadius);
     let mtnH = 0;
@@ -1366,7 +1434,7 @@ export function createWesternTown() {
       mtnH *= carve;
     }
 
-    let h = duneH + meadowH + mtnH;
+    let h = duneH + meadowH + westHillH + mtnH;
 
     // 4. Carve the big border river & large southern lake cleanly below WATER_LEVEL
     if (riverForHills.waterNorm < 1.85) {
@@ -1427,6 +1495,9 @@ export function createWesternTown() {
   const colLushGrass = new THREE.Color(0x2d8030);
   const colBankSand = new THREE.Color(0xc2a77f);
   const colRiverBed = new THREE.Color(0x3a524f);
+  const colTrailDirt = new THREE.Color(0xc8ae82);
+  const colTrailEdge = new THREE.Color(0x9a845e);
+  const colForestFloor = new THREE.Color(0x285426);
   // Cool alpine granite & snow (slightly cool-tinted to counter warm sand PBR base)
   const colGrayTalus = new THREE.Color(0x8a959a);
   const colGrayRock = new THREE.Color(0x6d7d8a);
@@ -1507,8 +1578,22 @@ export function createWesternTown() {
         } else {
           tmpGrassCol.copy(colGreenGrass).lerp(colLushGrass, (rawGrass - 0.5) * 2.0);
         }
+        // Richer shaded moss-green forest floor on the dense eastern forest side
+        const eastF = getEastForestFactor(vx, vz);
+        if (eastF > 0.01) {
+          tmpGrassCol.lerp(colForestFloor, eastF * 0.52);
+        }
         tmpTerrainCol.lerp(tmpGrassCol, smoothstep(0.0, 0.92, gMix));
       }
+    }
+
+    // Winding dirt serpentine switchback trail climbing up the western hills
+    const serpInfo = getSerpentineInfo(vx, vz);
+    if (serpInfo.serpNorm < 1.55) {
+      const edgeMix = 1 - smoothstep(0.85, 1.5, serpInfo.serpNorm);
+      const coreMix = 1 - smoothstep(0.45, 0.92, serpInfo.serpNorm);
+      tmpTerrainCol.lerp(colTrailEdge, edgeMix * 0.72);
+      tmpTerrainCol.lerp(colTrailDirt, coreMix * 0.92);
     }
 
     // Wet sandy bank & dark silt bed for the big border river and southern lake
@@ -2431,6 +2516,7 @@ export function createWesternTown() {
     getRingRadius,
     waterLevel: WATER_LEVEL,
     streams: streamPolylines.map((s) => s.pts),
+    serpentineTrail: serpentinePts,
   };
   mapData.buildings.push({
     name: 'Drevený Kostolík',
@@ -2982,7 +3068,9 @@ export function createWesternTown() {
     if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.28) continue;
     const gFactor = getValleyGrassFactor(vx, vz);
     if (gFactor < 0.35) continue;
-    if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.25) continue;
+    const stNorm = vz < 430 ? getStreamInfo(vx, vz).streamNorm : 99;
+    if (stNorm < 1.25) continue;
+    if (getSerpentineInfo(vx, vz).serpNorm < 1.45) continue;
     const vy = sampleTerrainY(vx, vz);
     if (vy > 30 || vy < WATER_LEVEL + 0.4) continue;
     const slopeEst = Math.hypot(
@@ -3036,7 +3124,7 @@ export function createWesternTown() {
   });
   const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
 
-  const pineMax = 900;
+  const pineMax = 1600;
   const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, treeTrunkMat, pineMax);
   const pineCrowns = new THREE.InstancedMesh(pineCrownGeo, pineLeafMat, pineMax);
   pineCrowns.castShadow = true;
@@ -3044,18 +3132,22 @@ export function createWesternTown() {
   pineTrunks.receiveShadow = true;
   let pineCount = 0;
 
-  for (let i = 0; i < 6500 && pineCount < pineMax; i++) {
-    const vx = (iRand() - 0.5) * 1840;
+  for (let i = 0; i < 12000 && pineCount < pineMax; i++) {
+    // Heavily bias static distant forests toward the dense eastern forest (+X)
+    const biasEast = i < 950;
+    const vx = biasEast ? 80 + iRand() * 860 : (iRand() - 0.5) * 1840;
     const vz = -930 + iRand() * 1410;
     const riverInfo = getRiverDistInfo(vx, vz);
     if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.38) continue;
     const gFactor = getValleyGrassFactor(vx, vz);
     if (gFactor < 0.45) continue;
-    // Leave narrow northern pass clear enough for easy horse riding
+    // Leave narrow northern pass & western serpentine switchbacks clear for riding
     if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 11) continue;
+    if (getSerpentineInfo(vx, vz).serpNorm < 1.85) continue;
     if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.55) continue;
-    // Organic forest groves with sunny clearings
-    if (iRand() > forestNoise(vx, vz) * 0.95 + 0.12) continue;
+    // On the east side keep forests ultra dense; elsewhere keep organic groves with clearings
+    const eastF = getEastForestFactor(vx, vz);
+    if (eastF < 0.35 && iRand() > forestNoise(vx, vz) * 0.9 + 0.12) continue;
 
     const vy = sampleTerrainY(vx, vz);
     if (vy > 32 || vy < WATER_LEVEL + 0.6) continue;
@@ -3115,7 +3207,7 @@ export function createWesternTown() {
   const oakCrownGeo = mergeGeometries(oakCrownParts, false);
   oakCrownParts.forEach((g) => g.dispose());
 
-  const oakMax = 420;
+  const oakMax = 650;
   const oakTrunks = new THREE.InstancedMesh(oakTrunkGeo, treeTrunkMat, oakMax);
   const oakCrowns = new THREE.InstancedMesh(oakCrownGeo, pineLeafMat, oakMax);
   oakCrowns.castShadow = true;
@@ -3123,14 +3215,16 @@ export function createWesternTown() {
   oakTrunks.receiveShadow = true;
   let oakCount = 0;
 
-  for (let i = 0; i < 4200 && oakCount < oakMax; i++) {
-    const vx = (iRand() - 0.5) * 1840;
+  for (let i = 0; i < 7200 && oakCount < oakMax; i++) {
+    const biasEast = i < 360;
+    const vx = biasEast ? 60 + iRand() * 880 : (iRand() - 0.5) * 1840;
     const vz = -930 + iRand() * 1410;
     const riverInfo = getRiverDistInfo(vx, vz);
     if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.35) continue;
     const gFactor = getValleyGrassFactor(vx, vz);
     if (gFactor < 0.42) continue;
     if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 12) continue;
+    if (getSerpentineInfo(vx, vz).serpNorm < 1.95) continue;
     if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.5) continue;
 
     const vy = sampleTerrainY(vx, vz);
@@ -3239,8 +3333,8 @@ export function createWesternTown() {
   pFlowerMesh.count = 0;
   group.add(pFlowerMesh);
 
-  // Procedural dense alpine pines (close-up forest detail streaming around player)
-  const pPineMax = 420;
+  // Procedural dense alpine pines (extra thick on the eastern forest!)
+  const pPineMax = 950;
   const pPineTrunks = new THREE.InstancedMesh(pineTrunkGeo, treeTrunkMat, pPineMax);
   const pPineCrowns = new THREE.InstancedMesh(pineCrownGeo, pineLeafMat, pPineMax);
   pPineCrowns.castShadow = true;
@@ -3252,8 +3346,8 @@ export function createWesternTown() {
   pPineCrowns.count = 0;
   group.add(pPineTrunks, pPineCrowns);
 
-  // Procedural close-up meadow oaks
-  const pOakMax = 220;
+  // Procedural close-up meadow oaks (extra thick on the eastern forest!)
+  const pOakMax = 420;
   const pOakTrunks = new THREE.InstancedMesh(oakTrunkGeo, treeTrunkMat, pOakMax);
   const pOakCrowns = new THREE.InstancedMesh(oakCrownGeo, pineLeafMat, pOakMax);
   pOakCrowns.castShadow = true;
@@ -3301,6 +3395,7 @@ export function createWesternTown() {
       const st = getStreamInfo(wx, wz);
       if (st.streamNorm < minStreamNorm) return null;
     }
+    if (getSerpentineInfo(wx, wz).serpNorm < 1.45) return null;
     const vy = sampleTerrainY(wx, wz);
     if (vy > maxElev || vy < WATER_LEVEL + 0.35) return null;
     if (maxSlope < 1.0) {
@@ -3446,11 +3541,17 @@ export function createWesternTown() {
           if (Math.hypot(midX - fx, midZ - fz) > maxDist) continue;
           if (getValleyGrassFactor(midX, midZ) < 0.35) continue;
           const grove = forestNoise(midX, midZ);
+          const eastF = getEastForestFactor(midX, midZ);
+          const isWestHills = midX < -220;
+          const pineSlots = eastF > 0.3 ? 5 : isWestHills ? 1 : 2;
+          const pineProb = eastF > 0.3 ? 0.96 : isWestHills ? grove * 0.42 : grove * 0.88 + 0.14;
+          const oakSlots = eastF > 0.3 ? 2 : 1;
+          const oakProb = eastF > 0.3 ? 0.82 : isWestHills ? grove * 0.25 : grove * 0.55 + 0.16;
 
-          // Up to 2 pines per cell
-          for (let k = 0; k < 2 && pIdx < pPineMax; k++) {
+          // Pines per cell (ultra dense in eastern forest, open & panoramic on western hills)
+          for (let k = 0; k < pineSlots && pIdx < pPineMax; k++) {
             const salt = k * 59 + 307;
-            if (hash2D(cx, cz, salt) > grove * 0.88 + 0.14) continue;
+            if (hash2D(cx, cz, salt) > pineProb) continue;
             const wx = (cx + hash2D(cx, cz, salt + 1)) * tCell;
             const wz = (cz + hash2D(cx, cz, salt + 2)) * tCell;
             if (wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 11.5) continue;
@@ -3470,34 +3571,34 @@ export function createWesternTown() {
             dummy.updateMatrix();
             pPineTrunks.setMatrixAt(pIdx, dummy.matrix);
             pPineCrowns.setMatrixAt(pIdx, dummy.matrix);
-            instColor.setHSL(0.32 + (hash2D(cx, cz, salt + 8) - 0.5) * 0.05, 0.38, 0.21 + (hash2D(cx, cz, salt + 9) - 0.5) * 0.08);
+            instColor.setHSL(0.32 + (hash2D(cx, cz, salt + 8) - 0.5) * 0.05, 0.38, (eastF > 0.3 ? 0.17 : 0.21) + (hash2D(cx, cz, salt + 9) - 0.5) * 0.07);
             pPineCrowns.setColorAt(pIdx, instColor);
             pIdx++;
           }
 
-          // Up to 1 oak per cell
-          if (oIdx < pOakMax && hash2D(cx, cz, 521) < grove * 0.55 + 0.16) {
-            const wx = (cx + hash2D(cx, cz, 522)) * tCell;
-            const wz = (cz + hash2D(cx, cz, 523)) * tCell;
-            if (!(wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 12.5)) {
-              const spot = canSpawnGreen(wx, wz, 0.4, 1.36, 1.5, 25, 0.38);
-              if (spot) {
-                const edgeFade = 1 - smoothstep(maxDist - 26, maxDist, Math.hypot(wx - fx, wz - fz));
-                if (edgeFade >= 0.08) {
-                  const sc = (0.76 + hash2D(cx, cz, 524) * 0.72) * edgeFade;
-                  dummy.position.set(wx, spot.y - 0.18, wz);
-                  dummy.rotation.set(0, hash2D(cx, cz, 525) * Math.PI * 2, 0);
-                  dummy.scale.set(sc, sc * (0.9 + hash2D(cx, cz, 526) * 0.25), sc);
-                  dummy.updateMatrix();
-                  pOakTrunks.setMatrixAt(oIdx, dummy.matrix);
-                  pOakCrowns.setMatrixAt(oIdx, dummy.matrix);
-                  const hue = hash2D(cx, cz, 527) > 0.8 ? 0.16 : 0.27;
-                  instColor.setHSL(hue + (hash2D(cx, cz, 528) - 0.5) * 0.05, 0.36, 0.30 + (hash2D(cx, cz, 529) - 0.5) * 0.08);
-                  pOakCrowns.setColorAt(oIdx, instColor);
-                  oIdx++;
-                }
-              }
-            }
+          // Oaks per cell
+          for (let ok = 0; ok < oakSlots && oIdx < pOakMax; ok++) {
+            const osalt = ok * 37 + 521;
+            if (hash2D(cx, cz, osalt) >= oakProb) continue;
+            const wx = (cx + hash2D(cx, cz, osalt + 1)) * tCell;
+            const wz = (cz + hash2D(cx, cz, osalt + 2)) * tCell;
+            if (wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 12.5) continue;
+            const spot = canSpawnGreen(wx, wz, 0.4, 1.36, 1.5, 28, 0.38);
+            if (!spot) continue;
+            const edgeFade = 1 - smoothstep(maxDist - 26, maxDist, Math.hypot(wx - fx, wz - fz));
+            if (edgeFade < 0.08) continue;
+
+            const sc = (0.76 + hash2D(cx, cz, osalt + 3) * 0.72) * edgeFade;
+            dummy.position.set(wx, spot.y - 0.18, wz);
+            dummy.rotation.set(0, hash2D(cx, cz, osalt + 4) * Math.PI * 2, 0);
+            dummy.scale.set(sc, sc * (0.9 + hash2D(cx, cz, osalt + 5) * 0.25), sc);
+            dummy.updateMatrix();
+            pOakTrunks.setMatrixAt(oIdx, dummy.matrix);
+            pOakCrowns.setMatrixAt(oIdx, dummy.matrix);
+            const hue = hash2D(cx, cz, osalt + 6) > 0.8 ? 0.16 : 0.27;
+            instColor.setHSL(hue + (hash2D(cx, cz, osalt + 7) - 0.5) * 0.05, 0.36, 0.30 + (hash2D(cx, cz, osalt + 8) - 0.5) * 0.08);
+            pOakCrowns.setColorAt(oIdx, instColor);
+            oIdx++;
           }
         }
       }

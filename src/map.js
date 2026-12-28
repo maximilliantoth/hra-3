@@ -124,9 +124,13 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
           const grass = mapData.getValleyGrassFactor ? mapData.getValleyGrassFactor(wx, wz) : 0;
           if (grass > 0.01) {
             const gf = Math.min(1, grass * (1 - Math.max(0, (h - 16) / 10)));
-            r = r * (1 - gf) + 104 * gf;
-            g = g * (1 - gf) + 148 * gf;
-            b = b * (1 - gf) + 78 * gf;
+            const eastDark = wx > 60 ? Math.min(1, (wx - 60) / 260) * 0.32 : 0;
+            const tr = 104 * (1 - eastDark) + 42 * eastDark;
+            const tg = 148 * (1 - eastDark) + 86 * eastDark;
+            const tb = 78 * (1 - eastDark) + 44 * eastDark;
+            r = r * (1 - gf) + tr * gf;
+            g = g * (1 - gf) + tg * gf;
+            b = b * (1 - gf) + tb * gf;
           }
           // Subtle shoreline tint right beside the river & lake
           if (riverInfo && riverInfo.waterNorm < 1.38) {
@@ -213,6 +217,26 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
         });
         bCtx.stroke();
       });
+      bCtx.restore();
+    }
+
+    // 2c. Winding serpentine switchback trail climbing the gentle western hills
+    if (mapData.serpentineTrail && mapData.serpentineTrail.length > 1) {
+      bCtx.save();
+      bCtx.lineCap = 'round';
+      bCtx.lineJoin = 'round';
+      bCtx.beginPath();
+      mapData.serpentineTrail.forEach(([sx, sz], i) => {
+        const pt = worldToBase(sx, sz);
+        if (i === 0) bCtx.moveTo(pt.u, pt.v);
+        else bCtx.lineTo(pt.u, pt.v);
+      });
+      bCtx.strokeStyle = 'rgba(116, 86, 52, 0.72)';
+      bCtx.lineWidth = 4.6;
+      bCtx.stroke();
+      bCtx.strokeStyle = 'rgba(222, 194, 148, 0.92)';
+      bCtx.lineWidth = 2.6;
+      bCtx.stroke();
       bCtx.restore();
     }
 
