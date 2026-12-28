@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=6';
-import { createWesternTown } from './town.js?v=6';
+import { createOldShatterhandCharacter } from './character.js?v=7';
+import { createWesternTown } from './town.js?v=7';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -186,15 +186,32 @@ window.addEventListener('mouseup', () => {
   isDragging = false;
 });
 
+let hasLastMouse = false;
+
 window.addEventListener('mousemove', (e) => {
   if (!isPlaying) return;
   if (document.pointerLockElement === canvas) {
     handleLookDelta(e.movementX, e.movementY);
-  } else if (isDragging) {
-    handleLookDelta(e.clientX - lastMouseX, e.clientY - lastMouseY);
+    return;
+  }
+  if (!hasLastMouse) {
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
+    hasLastMouse = true;
+    return;
   }
+  const dx = e.clientX - lastMouseX;
+  const dy = e.clientY - lastMouseY;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+  // Ignore huge jump when cursor re-enters window from outside
+  if (Math.abs(dx) < 160 && Math.abs(dy) < 160) {
+    handleLookDelta(dx, dy);
+  }
+});
+
+window.addEventListener('mouseleave', () => {
+  hasLastMouse = false;
 });
 
 // Touch-drag look support for trackpads/touchscreens
