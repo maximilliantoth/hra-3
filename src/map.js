@@ -50,11 +50,6 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
       <div class="world-map-legend">
         <span><i class="leg-dot player"></i> Hráč</span>
         <span><i class="leg-dot horse"></i> Kôň</span>
-        <span><i class="leg-dot oasis"></i> Oáza</span>
-        <span><i class="leg-dot mine"></i> Baňa</span>
-        <span><i class="leg-dot ranch"></i> Ranč</span>
-        <span><i class="leg-dot tower"></i> Veža</span>
-        <span><i class="leg-dot camp"></i> Tábor</span>
         <span><i class="leg-dot waypoint"></i> Bod trasy</span>
         <span class="leg-sep"><kbd>M</kbd> / <kbd>Esc</kbd> Zavrieť</span>
       </div>

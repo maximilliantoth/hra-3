@@ -13,7 +13,6 @@ import {
   createMetalPBR,
 } from './textures.js?v=36';
 import { createClothSimulation } from './cloth.js?v=34';
-import { buildOpenWorld } from './world.js?v=1';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {
@@ -1921,48 +1920,35 @@ export function createWesternTown() {
     addFlagPole(camp.x + 3.2, camp.z + 2.0, 5.4, 1.7, 1.0, camp.color, 795 + idx * 7, camp.rot);
   });
 
-  // --- Expand the entire desert basin with landmarks, trails, campfires & wildlife ---
-  const openWorld = buildOpenWorld({
-    group,
-    colliders,
-    locations,
-    lanternLights,
-    shared,
-    mats: {
-      roadMat,
-      postWoodMat,
-      cabinWallMat: makePBRMaterial(createWoodPlankPBR('#8f653e', 880, false, 2, 1), {
-        normalScale: new THREE.Vector2(0.9, 0.9),
-      }),
-      roofMat: makePBRMaterial(createRoofPBR('#4a3425', 885, 2, 2), {
-        normalScale: new THREE.Vector2(1.0, 1.0),
-      }),
-      rockMat: makePBRMaterial(createDesertRockPBR('#9c7b59', 811, 1, 1), {
-        normalScale: new THREE.Vector2(1.05, 1.05),
-      }),
-      hayMat,
-    },
-    sampleTerrainY,
-    addBox,
-    addBarrel,
-    addCrate,
-    addLantern,
-    addHitchingRail,
-    mesaConfigs,
-    campSpots,
-  });
-
-  // Populate town building footprints for the minimap & full world map
-  openWorld.mapData.buildings = buildings.map((b) => ({
-    name: b.name,
-    x: b.x,
-    z: b.z,
-    w: b.width,
-    d: b.depth,
-    rotY: b.rotY || 0,
-    isSaloon: !!b.isSaloon,
-  }));
-  openWorld.mapData.buildings.push({
+  // Populate map data for the minimap & full world map (empty outer world until user adds landmarks)
+  const mapData = {
+    worldLimit: 215,
+    terrainSize: 520,
+    trails: [],
+    mesas: (mesaConfigs || []).map((m) => ({
+      x: m.x,
+      z: m.z,
+      rBot: m.rBot,
+      rTop: m.rTop,
+      h: m.h,
+    })),
+    buildings: buildings.map((b) => ({
+      name: b.name,
+      x: b.x,
+      z: b.z,
+      w: b.width,
+      d: b.depth,
+      rotY: b.rotY || 0,
+      isSaloon: !!b.isSaloon,
+    })),
+    corral: corralBounds,
+    mainRoads: [
+      { x: 0, z: 0, w: 17.5, d: 115 },
+      { x: 0, z: 10, w: 92, d: 12.5 },
+    ],
+    oasis: null,
+  };
+  mapData.buildings.push({
     name: 'Drevený Kostolík',
     x: 15.6,
     z: -40.8,
@@ -1971,12 +1957,6 @@ export function createWesternTown() {
     rotY: 0,
     isChurch: true,
   });
-  openWorld.mapData.corral = corralBounds;
-  openWorld.mapData.mainRoads = [
-    { x: 0, z: 0, w: 17.5, d: 115 },
-    { x: 0, z: 10, w: 92, d: 12.5 },
-  ];
-  openWorld.mapData.oasis = { x: -72, z: -68, rx: 11.2, rz: 9.2 };
 
   // Water trough outside the Hotel / Saloon edge
   const trough = new THREE.Group();
@@ -2570,9 +2550,6 @@ export function createWesternTown() {
 
     // Step real-time Verlet cloth simulation across the whole world
     clothSim.update(dt, elapsed, playerPos);
-
-    // Update wider open-world landmarks, windmill, campfires & soaring hawks
-    openWorld.update(dt, elapsed, n);
   }
 
   // Exact ground height helper matching terrain deformation
@@ -2600,7 +2577,7 @@ export function createWesternTown() {
     colliders,
     locations,
     corralBounds,
-    mapData: openWorld.mapData,
+    mapData,
     getTerrainHeight,
     update,
   };
