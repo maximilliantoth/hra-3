@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=24';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=25';
 
 function makeCoatTexture(baseHex, bellyHex, seed = 1) {
   const size = 256;

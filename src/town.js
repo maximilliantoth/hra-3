@@ -10,7 +10,7 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=24';
+} from './textures.js?v=25';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {
@@ -1219,15 +1219,46 @@ export function createWesternTown() {
     return v;
   }
   function insideTownCore(wx, wz) {
-    return Math.abs(wx) < 23 && wz > -58 && wz < 34;
+    // Buildings, main street, horse corral, and prairie wagon
+    if (Math.abs(wx) < 23 && wz > -58 && wz < 34) return true;
+    if (Math.abs(wx) < 12 && wz > -55 && wz < -34) return true;
+    if (wx > -10 && wx < -2.5 && wz > -37 && wz < -29) return true;
+    return false;
+  }
+  function onAnyRoad(wx, wz) {
+    if (Math.abs(wx) < 10.5 && Math.abs(wz) < 59) return true;
+    if (Math.abs(wz - 10) < 8.5 && Math.abs(wx) < 48) return true;
+    return false;
+  }
+  function clusterDensity(wx, wz) {
+    const n =
+      Math.sin(wx * 0.045 + 0.7) * Math.cos(wz * 0.045 - 0.3) * 0.55 +
+      Math.sin((wx - wz) * 0.028) * 0.3 +
+      Math.cos(wx * 0.09 + wz * 0.07) * 0.15;
+    return THREE.MathUtils.clamp((n + 1.0) * 0.5, 0, 1);
   }
   let iSeed = 9001;
   function iRand() {
     iSeed = (iSeed * 1664525 + 1013904223) >>> 0;
     return iSeed / 4294967296;
   }
+  function sampleWorldPos(minDist, maxDist, avoidRoads = true, useClusters = false) {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const angle = iRand() * Math.PI * 2;
+      // sqrt gives uniform area distribution across the entire disk instead of bunching at center
+      const r = Math.sqrt(THREE.MathUtils.lerp(minDist * minDist, maxDist * maxDist, iRand()));
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      if (insideTownCore(x, z)) continue;
+      if (avoidRoads && onAnyRoad(x, z)) continue;
+      if (useClusters && iRand() > clusterDensity(x, z) * 0.9 + 0.15) continue;
+      return [x, z];
+    }
+    const angle = iRand() * Math.PI * 2;
+    return [Math.cos(angle) * maxDist, Math.sin(angle) * maxDist];
+  }
 
-  // 1. Instanced Saguaro Cacti (trunks + arms across the open world in just 2 draw calls)
+  // 1. Instanced Saguaro Cacti (trunks + arms across the entire open world in 2 draw calls)
   const cactusMat = makePBRMaterial(createCactusPBR(851), {
     normalScale: new THREE.Vector2(0.95, 0.95),
   });
@@ -1238,14 +1269,9 @@ export function createWesternTown() {
     [18, -54, 1.0], [-20, 56, 1.1], [4, 62, 0.95], [-10, -64, 1.15],
   ];
   const extraCacti = [];
-  for (let i = 0; i < 54; i++) {
-    const angle = iRand() * Math.PI * 2;
-    const dist = 36 + iRand() * 145;
-    const cx = Math.cos(angle) * dist;
-    const cz = Math.sin(angle) * dist;
-    if (!insideTownCore(cx, cz)) {
-      extraCacti.push([cx, cz, 0.78 + iRand() * 0.65]);
-    }
+  for (let i = 0; i < 150; i++) {
+    const [cx, cz] = sampleWorldPos(34, 232, true, true);
+    extraCacti.push([cx, cz, 0.72 + iRand() * 0.78]);
   }
   const allCacti = fixedCacti.concat(extraCacti);
   const cactusTrunkGeo = new THREE.CylinderGeometry(0.24, 0.29, 3.6, 8);
@@ -1266,16 +1292,18 @@ export function createWesternTown() {
     dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     cactusTrunks.setMatrixAt(idx, dummy.matrix);
-    instColor.setHSL(0.27 + (iRand() - 0.5) * 0.04, 0.28, 0.31 + (iRand() - 0.5) * 0.08);
+    instColor.setHSL(0.27 + (iRand() - 0.5) * 0.05, 0.28, 0.31 + (iRand() - 0.5) * 0.08);
     cactusTrunks.setColorAt(idx, instColor);
-    const cr = 0.32 * sc;
-    colliders.push({
-      minX: cx - cr,
-      maxX: cx + cr,
-      minZ: cz - cr,
-      maxZ: cz + cr,
-      maxY: cy + 3.8 * sc,
-    });
+    if (Math.abs(cx) < 215 && Math.abs(cz) < 215) {
+      const cr = 0.32 * sc;
+      colliders.push({
+        minX: cx - cr,
+        maxX: cx + cr,
+        minZ: cz - cr,
+        maxZ: cz + cr,
+        maxY: cy + 3.8 * sc,
+      });
+    }
 
     const parts = [
       { lx: -0.52, ly: 2.05, lz: 0, rz: Math.PI / 2, sy: 0.95 },
@@ -1320,9 +1348,9 @@ export function createWesternTown() {
     });
   });
 
-  // 3. Instanced Open-World Desert Boulders (90 rocks in 1 draw call)
+  // 3. Instanced Open-World Desert Boulders (240 rocks across entire basin in 1 draw call)
   const rockInstGeo = new THREE.DodecahedronGeometry(1, 0);
-  const rockInstCount = 90;
+  const rockInstCount = 240;
   const rockInstMat = makePBRMaterial(createDesertRockPBR('#e6e6e6', 821, 1, 1), {
     normalScale: new THREE.Vector2(1.0, 1.0),
   });
@@ -1330,60 +1358,91 @@ export function createWesternTown() {
   rockInstanced.castShadow = false;
   rockInstanced.receiveShadow = true;
   for (let i = 0; i < rockInstCount; i++) {
-    const angle = iRand() * Math.PI * 2;
-    const dist = 42 + iRand() * 140;
-    const rx = Math.cos(angle) * dist;
-    const rz = Math.sin(angle) * dist;
-    const sx = 1.0 + iRand() * 3.2;
-    const sy = 0.6 + iRand() * 1.9;
-    const sz = 0.9 + iRand() * 2.8;
+    const [rx, rz] = sampleWorldPos(36, 234, true, false);
+    const sx = 1.0 + iRand() * 3.8;
+    const sy = 0.6 + iRand() * 2.2;
+    const sz = 0.9 + iRand() * 3.4;
     const ry = sampleTerrainY(rx, rz);
     dummy.position.set(rx, ry + sy * 0.35, rz);
     dummy.rotation.set(iRand() * 0.4, iRand() * Math.PI * 2, iRand() * 0.4);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     rockInstanced.setMatrixAt(i, dummy.matrix);
-    const shade = 0.46 + (iRand() - 0.5) * 0.14;
-    instColor.setHSL(0.08 + (iRand() - 0.5) * 0.02, 0.28, shade);
+    const shade = 0.44 + (iRand() - 0.5) * 0.16;
+    instColor.setHSL(0.075 + (iRand() - 0.5) * 0.025, 0.28, shade);
     rockInstanced.setColorAt(i, instColor);
-    colliders.push({
-      minX: rx - sx * 0.72,
-      maxX: rx + sx * 0.72,
-      minZ: rz - sz * 0.72,
-      maxZ: rz + sz * 0.72,
-      maxY: ry + sy * 1.25,
-    });
+    if (Math.abs(rx) < 215 && Math.abs(rz) < 215) {
+      colliders.push({
+        minX: rx - sx * 0.72,
+        maxX: rx + sx * 0.72,
+        minZ: rz - sz * 0.72,
+        maxZ: rz + sz * 0.72,
+        maxY: ry + sy * 1.25,
+      });
+    }
   }
   rockInstanced.instanceMatrix.needsUpdate = true;
   if (rockInstanced.instanceColor) rockInstanced.instanceColor.needsUpdate = true;
   group.add(rockInstanced);
 
-  // 4. Instanced Gravel Pebbles along street & desert (650 pebbles in 1 draw call)
+  // 4. Instanced Outer Sandstone Spires / Hoodoos (56 formations in 1 draw call)
+  const spireGeo = new THREE.CylinderGeometry(1.1, 2.4, 1.0, 7);
+  const spireCount = 56;
+  const spireMat = makePBRMaterial(createDesertRockPBR('#c78358', 829, 2, 2), {
+    normalScale: new THREE.Vector2(1.1, 1.1),
+  });
+  const spireMesh = new THREE.InstancedMesh(spireGeo, spireMat, spireCount);
+  spireMesh.receiveShadow = true;
+  for (let i = 0; i < spireCount; i++) {
+    const [sx, sz] = sampleWorldPos(92, 238, false, true);
+    const h = 7 + iRand() * 19;
+    const rad = 1.6 + iRand() * 3.8;
+    const sy = sampleTerrainY(sx, sz);
+    dummy.position.set(sx, sy + h * 0.42, sz);
+    dummy.rotation.set((iRand() - 0.5) * 0.08, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.08);
+    dummy.scale.set(rad, h, rad * (0.75 + iRand() * 0.5));
+    dummy.updateMatrix();
+    spireMesh.setMatrixAt(i, dummy.matrix);
+    instColor.setHSL(0.055 + (iRand() - 0.5) * 0.02, 0.36, 0.44 + (iRand() - 0.5) * 0.12);
+    spireMesh.setColorAt(i, instColor);
+    if (Math.abs(sx) < 215 && Math.abs(sz) < 215) {
+      const cr = rad * 1.65;
+      colliders.push({
+        minX: sx - cr,
+        maxX: sx + cr,
+        minZ: sz - cr,
+        maxZ: sz + cr,
+        maxY: sy + h,
+      });
+    }
+  }
+  spireMesh.instanceMatrix.needsUpdate = true;
+  if (spireMesh.instanceColor) spireMesh.instanceColor.needsUpdate = true;
+  group.add(spireMesh);
+
+  // 5. Instanced Gravel Pebbles across streets & entire open desert (1600 pebbles in 1 draw call)
   const pebbleMat = makePBRMaterial(createDesertRockPBR('#e0e0e0', 831, 1, 1), {
     normalScale: new THREE.Vector2(0.8, 0.8),
   });
   const pebbleGeo = new THREE.DodecahedronGeometry(1, 0);
-  const pebbleCount = 650;
+  const pebbleCount = 1600;
   const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
   pebbleMesh.receiveShadow = true;
   for (let i = 0; i < pebbleCount; i++) {
     let px;
     let pz;
-    if (i < 380) {
+    if (i < 420) {
       const side = i % 2 === 0 ? -1 : 1;
       px = side * (5.8 + iRand() * 22);
-      pz = -56 + iRand() * 112;
+      pz = -58 + iRand() * 116;
     } else {
-      const angle = iRand() * Math.PI * 2;
-      const dist = 20 + iRand() * 95;
-      px = Math.cos(angle) * dist;
-      pz = Math.sin(angle) * dist;
+      [px, pz] = sampleWorldPos(22, 232, false, false);
     }
-    const pr = 0.06 + iRand() * 0.2;
+    const pr = 0.06 + iRand() * 0.24;
     const py = sampleTerrainY(px, pz);
     dummy.position.set(px, py + pr * 0.22, pz);
     dummy.rotation.set(iRand() * 0.5, iRand() * Math.PI * 2, iRand() * 0.5);
-    dummy.scale.set(pr * (1.0 + iRand() * 0.5), pr * 0.52, pr * (0.8 + iRand() * 0.4));
+    dummy.scale.set(pr * (1.0 + iRand() * 0.55), pr * 0.52, pr * (0.8 + iRand() * 0.45));
     dummy.updateMatrix();
     pebbleMesh.setMatrixAt(i, dummy.matrix);
     instColor.setHSL(0.08 + (iRand() - 0.5) * 0.03, 0.22 + iRand() * 0.14, 0.42 + (iRand() - 0.5) * 0.2);
@@ -1393,46 +1452,45 @@ export function createWesternTown() {
   if (pebbleMesh.instanceColor) pebbleMesh.instanceColor.needsUpdate = true;
   group.add(pebbleMesh);
 
-  // 5. Instanced Dry Desert Scrub / Sagebrush (180 bushes in 1 draw call)
+  // 6. Instanced Dry Desert Scrub / Sagebrush (520 clustered bushes in 1 draw call)
   const scrubGeo = new THREE.DodecahedronGeometry(0.42, 0);
   const scrubMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98 });
-  const scrubCount = 180;
+  const scrubCount = 520;
   const scrubMesh = new THREE.InstancedMesh(scrubGeo, scrubMat, scrubCount);
   scrubMesh.receiveShadow = true;
   for (let i = 0; i < scrubCount; i++) {
-    const angle = iRand() * Math.PI * 2;
-    const dist = 24 + iRand() * 145;
-    const sx = Math.cos(angle) * dist;
-    const sz = Math.sin(angle) * dist;
-    if (Math.abs(sx) < 10.5 && Math.abs(sz) < 55) {
-      dummy.scale.set(0, 0, 0);
-    } else {
-      const sy = sampleTerrainY(sx, sz);
-      const sc = 0.65 + iRand() * 1.15;
-      dummy.position.set(sx, sy + 0.18 * sc, sz);
-      dummy.rotation.set(iRand() * 0.25, iRand() * Math.PI * 2, iRand() * 0.25);
-      dummy.scale.set(sc * 1.25, sc * 0.62, sc * 1.1);
-    }
+    const [sx, sz] = sampleWorldPos(24, 234, true, true);
+    const sy = sampleTerrainY(sx, sz);
+    const sc = 0.6 + iRand() * 1.35;
+    dummy.position.set(sx, sy + 0.18 * sc, sz);
+    dummy.rotation.set(iRand() * 0.25, iRand() * Math.PI * 2, iRand() * 0.25);
+    dummy.scale.set(sc * 1.25, sc * 0.62, sc * 1.1);
     dummy.updateMatrix();
     scrubMesh.setMatrixAt(i, dummy.matrix);
-    instColor.setHSL(0.2 + (iRand() - 0.5) * 0.08, 0.24, 0.34 + (iRand() - 0.5) * 0.1);
+    instColor.setHSL(0.2 + (iRand() - 0.5) * 0.08, 0.24, 0.34 + (iRand() - 0.5) * 0.12);
     scrubMesh.setColorAt(i, instColor);
   }
   scrubMesh.instanceMatrix.needsUpdate = true;
   if (scrubMesh.instanceColor) scrubMesh.instanceColor.needsUpdate = true;
   group.add(scrubMesh);
 
-  // 6. Instanced Dry Golden Grass Tufts along street edges (220 tufts in 1 draw call)
+  // 7. Instanced Dry Golden Grass Tufts across roadsides & whole desert (680 tufts in 1 draw call)
   const grassGeo = new THREE.ConeGeometry(0.14, 0.48, 5);
   const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
-  const grassCount = 220;
+  const grassCount = 680;
   const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
   for (let i = 0; i < grassCount; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const gx = side * (8.1 + iRand() * 26);
-    const gz = -52 + iRand() * 104;
+    let gx;
+    let gz;
+    if (i < 220) {
+      const side = i % 2 === 0 ? -1 : 1;
+      gx = side * (8.1 + iRand() * 26);
+      gz = -56 + iRand() * 112;
+    } else {
+      [gx, gz] = sampleWorldPos(22, 232, true, true);
+    }
     const gy = sampleTerrainY(gx, gz);
-    const gsc = 0.6 + iRand() * 0.95;
+    const gsc = 0.55 + iRand() * 1.05;
     dummy.position.set(gx, gy + 0.2 * gsc, gz);
     dummy.rotation.set((iRand() - 0.5) * 0.25, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.25);
     dummy.scale.set(gsc, gsc, gsc);
@@ -1444,6 +1502,58 @@ export function createWesternTown() {
   grassMesh.instanceMatrix.needsUpdate = true;
   if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
   group.add(grassMesh);
+
+  // 8. Instanced Desert Yucca / Agave Rosettes (220 plants * 4 blades in 1 draw call)
+  const agaveCount = 220;
+  const agaveBladeGeo = new THREE.ConeGeometry(0.085, 0.92, 4);
+  const agaveMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+  const agaveMesh = new THREE.InstancedMesh(agaveBladeGeo, agaveMat, agaveCount * 4);
+  agaveMesh.receiveShadow = true;
+  let bladeIdx = 0;
+  for (let i = 0; i < agaveCount; i++) {
+    const [ax, az] = sampleWorldPos(28, 230, true, true);
+    const ay = sampleTerrainY(ax, az);
+    const sc = 0.65 + iRand() * 0.85;
+    const baseYaw = iRand() * Math.PI * 2;
+    instColor.setHSL(0.28 + (iRand() - 0.5) * 0.05, 0.26, 0.34 + (iRand() - 0.5) * 0.09);
+    for (let b = 0; b < 4; b++) {
+      const yaw = baseYaw + (b * Math.PI) / 2 + (iRand() - 0.5) * 0.25;
+      dummy.position.set(ax + Math.sin(yaw) * 0.18 * sc, ay + 0.32 * sc, az + Math.cos(yaw) * 0.18 * sc);
+      dummy.rotation.set(Math.cos(yaw) * 0.62, yaw, -Math.sin(yaw) * 0.62);
+      dummy.scale.set(sc, sc, sc * 0.6);
+      dummy.updateMatrix();
+      agaveMesh.setMatrixAt(bladeIdx, dummy.matrix);
+      agaveMesh.setColorAt(bladeIdx, instColor);
+      bladeIdx++;
+    }
+  }
+  agaveMesh.instanceMatrix.needsUpdate = true;
+  if (agaveMesh.instanceColor) agaveMesh.instanceColor.needsUpdate = true;
+  group.add(agaveMesh);
+
+  // 9. Instanced Bleached Desert Driftwood / Dead Logs (85 logs in 1 draw call)
+  const logGeo = new THREE.CylinderGeometry(0.11, 0.16, 2.6, 7);
+  const logMat = makePBRMaterial(createWoodPlankPBR('#8f7b62', 845, true, 1, 1), {
+    normalScale: new THREE.Vector2(0.85, 0.85),
+  });
+  const logCount = 85;
+  const logMesh = new THREE.InstancedMesh(logGeo, logMat, logCount);
+  logMesh.receiveShadow = true;
+  for (let i = 0; i < logCount; i++) {
+    const [lx, lz] = sampleWorldPos(32, 226, true, true);
+    const ly = sampleTerrainY(lx, lz);
+    const sc = 0.7 + iRand() * 0.9;
+    dummy.position.set(lx, ly + 0.11 * sc, lz);
+    dummy.rotation.set(Math.PI / 2 + (iRand() - 0.5) * 0.12, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.25);
+    dummy.scale.setScalar(sc);
+    dummy.updateMatrix();
+    logMesh.setMatrixAt(i, dummy.matrix);
+    instColor.setHSL(0.09 + (iRand() - 0.5) * 0.02, 0.18, 0.56 + (iRand() - 0.5) * 0.12);
+    logMesh.setColorAt(i, instColor);
+  }
+  logMesh.instanceMatrix.needsUpdate = true;
+  if (logMesh.instanceColor) logMesh.instanceColor.needsUpdate = true;
+  group.add(logMesh);
 
   // Rolling tumbleweeds blowing across the desert street!
   const weedMat = new THREE.MeshStandardMaterial({
