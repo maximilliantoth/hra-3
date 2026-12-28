@@ -747,16 +747,18 @@ export function createWesternTown() {
       clearcoatRoughness: 0.08,
     }),
     windowWarmMat: new THREE.MeshStandardMaterial({
-      color: 0xffc66e,
+      color: 0xffc978,
       emissive: 0xff9a2e,
-      emissiveIntensity: 0.65,
+      emissiveIntensity: 0.9,
       roughness: 0.3,
       metalness: 0.05,
     }),
     lanternGlowMat: new THREE.MeshStandardMaterial({
-      color: 0xffe4a8,
-      emissive: 0xffa63d,
-      emissiveIntensity: 1.5,
+      color: 0xffe8b5,
+      emissive: 0xffaa3b,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+      metalness: 0.0,
     }),
     lanternLights,
   };
@@ -1751,12 +1753,20 @@ export function createWesternTown() {
     });
   }
 
-  function update(dt, elapsed, playerPos) {
-    // Flicker warm saloon & street lanterns subtly
+  function update(dt, elapsed, playerPos, nightFactor = 0) {
+    const n = THREE.MathUtils.clamp(nightFactor, 0, 1);
+    const flicker = Math.sin(elapsed * 7.2) * 0.08 + Math.cos(elapsed * 13.5) * 0.04;
+
+    // Warm emissive bloom response across windows & lanterns (brighter at dusk/night)
+    shared.windowWarmMat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 2.75, n);
+    shared.lanternGlowMat.emissiveIntensity = THREE.MathUtils.lerp(0.55, 4.2, n) + flicker * (0.25 + n * 0.9);
+
+    // Flicker warm saloon & street lanterns subtly, scaling strongly at night
+    const lightScale = THREE.MathUtils.lerp(0.12, 1.45, n);
     for (let i = 0; i < lanternLights.length; i++) {
       const l = lanternLights[i];
-      l.light.intensity =
-        l.baseIntensity + Math.sin(elapsed * 7.2 + l.phase) * 0.55 + Math.cos(elapsed * 13.5 + l.phase * 2) * 0.25;
+      const f = Math.sin(elapsed * 7.2 + l.phase) * 0.55 + Math.cos(elapsed * 13.5 + l.phase * 2) * 0.25;
+      l.light.intensity = Math.max(0, l.baseIntensity * lightScale + f * (0.15 + n * 0.95));
     }
 
     // Gently swing Saloon batwing doors when player approaches

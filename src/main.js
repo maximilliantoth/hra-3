@@ -1,8 +1,13 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
-import { createWesternTown } from './town.js?v=34';
+import { createWesternTown } from './town.js?v=35';
 import { setTextureAnisotropy } from './textures.js?v=34';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
+import { createHDRISky } from './sky.js?v=1';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -23,71 +28,9 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xe6be8a);
 scene.fog = new THREE.FogExp2(0xe2b884, 0.0052);
 
-// Sky dome with warm Western gradient
-const skyGeo = new THREE.SphereGeometry(320, 32, 20);
-const skyMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide,
-  depthWrite: false,
-  uniforms: {
-    topColor: { value: new THREE.Color(0x4a7ea8) },
-    midColor: { value: new THREE.Color(0xdca977) },
-    horizonColor: { value: new THREE.Color(0xf4cfa0) },
-    sunDir: { value: new THREE.Vector3(0.55, 0.34, -0.76).normalize() },
-  },
-  vertexShader: `
-    varying vec3 vWorldPos;
-    void main() {
-      vec4 wp = modelMatrix * vec4(position, 1.0);
-      vWorldPos = wp.xyz;
-      gl_Position = projectionMatrix * viewMatrix * wp;
-    }
-  `,
-  fragmentShader: `
-    uniform vec3 topColor;
-    uniform vec3 midColor;
-    uniform vec3 horizonColor;
-    uniform vec3 sunDir;
-    varying vec3 vWorldPos;
-    void main() {
-      vec3 d = normalize(vWorldPos);
-      float h = clamp(d.y, 0.0, 1.0);
-      vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.25, h));
-      col = mix(col, topColor, smoothstep(0.22, 0.85, h));
-      float sunAmt = max(dot(d, sunDir), 0.0);
-      col += vec3(1.0, 0.85, 0.55) * pow(sunAmt, 36.0) * 0.75;
-      col += vec3(1.0, 0.96, 0.82) * pow(sunAmt, 420.0) * 1.4;
-      gl_FragColor = vec4(col, 1.0);
-    }
-  `,
-});
-scene.add(new THREE.Mesh(skyGeo, skyMat));
-
-// Build a golden-hour desert IBL environment map for realistic PBR reflections
-{
-  const envScene = new THREE.Scene();
-  const envSkyMat = skyMat.clone();
-  envSkyMat.uniforms = {
-    topColor: { value: new THREE.Color(0x4a7ea8) },
-    midColor: { value: new THREE.Color(0xdca977) },
-    horizonColor: { value: new THREE.Color(0xf4cfa0) },
-    sunDir: { value: new THREE.Vector3(0.55, 0.34, -0.76).normalize() },
-  };
-  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 24, 16), envSkyMat));
-  const envGround = new THREE.Mesh(
-    new THREE.SphereGeometry(48, 24, 12, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
-    new THREE.MeshBasicMaterial({ color: 0xb98c58, side: THREE.BackSide })
-  );
-  envScene.add(envGround);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-  const envRT = pmrem.fromScene(envScene, 0.04);
-  scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.72;
-  pmrem.dispose();
-  envSkyMat.dispose();
-  envGround.geometry.dispose();
-  envGround.material.dispose();
-}
+// Elaborate procedural HDRI sky dome + live PMREM IBL environment map
+const hdriSky = createHDRISky(renderer, scene);
+scene.environmentIntensity = 0.72;
 
 // Lighting: warm late-afternoon desert sun + generous sky/sand bounce
 const hemiLight = new THREE.HemisphereLight(0xd9e8f5, 0xd4a46a, 1.15);
@@ -109,6 +52,121 @@ scene.add(sunLight);
 
 // --- Camera ---
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 420);
+
+// --- Post-Processing: HDR Emissive Bloom ---
+const composerTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+  type: THREE.HalfFloatType,
+  samples: 4,
+});
+const composer = new EffectComposer(renderer, composerTarget);
+composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+composer.setSize(window.innerWidth, window.innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.34, // strength (animated between day & night)
+  0.55, // radius
+  0.96  // threshold (animated so lanterns/windows glow richly at night)
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// --- Day / Night Cycle Configuration ---
+const DAY_CYCLE_SECONDS = 100; // Full 24h cycle in 100 seconds
+let timeOfDay = 0.68; // Start at warm golden afternoon (0.0=midnight, 0.25=sunrise, 0.5=noon, 0.75=sunset)
+
+const CYCLE_KEYS = [
+  { t: 0.00, top: 0x050a18, mid: 0x0d1b33, hor: 0x16243d, gnd: 0x141118, sun: 0x8fb0e8, sunI: 0.62, cLit: 0x3b4f78, cShd: 0x0f1629, hSky: 0x22365c, hGnd: 0x141118, hI: 0.42, envI: 0.18, fogD: 0.0066, exp: 0.96, night: 1.0, twi: 0.0 },
+  { t: 0.20, top: 0x0a1328, mid: 0x1f2847, hor: 0x3f324d, gnd: 0x1e181e, sun: 0x9ab0e0, sunI: 0.55, cLit: 0x5c537a, cShd: 0x1f2036, hSky: 0x2d3c61, hGnd: 0x1e181e, hI: 0.45, envI: 0.20, fogD: 0.0064, exp: 0.98, night: 0.92, twi: 0.22 },
+  { t: 0.26, top: 0x2a4570, mid: 0xb86f5e, hor: 0xf5ad76, gnd: 0x8a5e3c, sun: 0xffb878, sunI: 1.55, cLit: 0xffd0a1, cShd: 0x70586d, hSky: 0xd9a895, hGnd: 0x8a5e3c, hI: 0.85, envI: 0.50, fogD: 0.0056, exp: 1.08, night: 0.22, twi: 0.92 },
+  { t: 0.36, top: 0x3c79b5, mid: 0x8ebde0, hor: 0xe8dfc8, gnd: 0xc9a16d, sun: 0xfff1d6, sunI: 2.35, cLit: 0xfff9ee, cShd: 0x9eb4cc, hSky: 0xdcebf7, hGnd: 0xc9a16d, hI: 1.15, envI: 0.72, fogD: 0.0042, exp: 1.04, night: 0.0, twi: 0.12 },
+  { t: 0.50, top: 0x2c6eb2, mid: 0x7cb4e0, hor: 0xe6e0cf, gnd: 0xd2a870, sun: 0xfff6e5, sunI: 2.55, cLit: 0xffffff, cShd: 0x9eb6d1, hSky: 0xe3f0fa, hGnd: 0xd2a870, hI: 1.25, envI: 0.78, fogD: 0.0038, exp: 1.02, night: 0.0, twi: 0.0 },
+  { t: 0.66, top: 0x4a7ea8, mid: 0xdca977, hor: 0xf4cfa0, gnd: 0xb98c58, sun: 0xffdfb0, sunI: 2.15, cLit: 0xffe8c7, cShd: 0x877b8f, hSky: 0xd9e8f5, hGnd: 0xd4a46a, hI: 1.12, envI: 0.70, fogD: 0.0050, exp: 1.08, night: 0.0, twi: 0.45 },
+  { t: 0.75, top: 0x223863, mid: 0xc96c45, hor: 0xf59d5e, gnd: 0x7d4c32, sun: 0xff9f59, sunI: 1.50, cLit: 0xffb37a, cShd: 0x5c4766, hSky: 0xe09673, hGnd: 0x7d4c32, hI: 0.78, envI: 0.44, fogD: 0.0060, exp: 1.12, night: 0.32, twi: 1.0 },
+  { t: 0.82, top: 0x0c152e, mid: 0x2a274d, hor: 0x5c374e, gnd: 0x1d161c, sun: 0x8ea8e0, sunI: 0.58, cLit: 0x615278, cShd: 0x211e38, hSky: 0x2c385e, hGnd: 0x1d161c, hI: 0.46, envI: 0.22, fogD: 0.0065, exp: 0.98, night: 0.88, twi: 0.35 },
+  { t: 1.00, top: 0x050a18, mid: 0x0d1b33, hor: 0x16243d, gnd: 0x141118, sun: 0x8fb0e8, sunI: 0.62, cLit: 0x3b4f78, cShd: 0x0f1629, hSky: 0x22365c, hGnd: 0x141118, hI: 0.42, envI: 0.18, fogD: 0.0066, exp: 0.96, night: 1.0, twi: 0.0 },
+];
+
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+const _sunDir = new THREE.Vector3();
+const _moonDir = new THREE.Vector3();
+
+function lerpCycleColor(target, hexA, hexB, f) {
+  _tmpColorA.setHex(hexA);
+  _tmpColorB.setHex(hexB);
+  target.copy(_tmpColorA).lerp(_tmpColorB, f);
+}
+
+function updateDayNightCycle(dt, elapsedSec) {
+  timeOfDay = (timeOfDay + dt / DAY_CYCLE_SECONDS) % 1;
+
+  // Locate surrounding keyframes
+  let k0 = CYCLE_KEYS[0];
+  let k1 = CYCLE_KEYS[1];
+  for (let i = 0; i < CYCLE_KEYS.length - 1; i++) {
+    if (timeOfDay >= CYCLE_KEYS[i].t && timeOfDay <= CYCLE_KEYS[i + 1].t) {
+      k0 = CYCLE_KEYS[i];
+      k1 = CYCLE_KEYS[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(0.0001, k1.t - k0.t);
+  const f = (timeOfDay - k0.t) / span;
+  const smoothF = f * f * (3 - 2 * f);
+
+  // Sun travels east -> overhead -> west on a tilted desert arc
+  const sunAngle = (timeOfDay - 0.25) * Math.PI * 2;
+  _sunDir.set(
+    Math.cos(sunAngle),
+    Math.sin(sunAngle) * 0.85,
+    Math.sin(sunAngle) * 0.32 - 0.55
+  ).normalize();
+  _moonDir.copy(_sunDir).negate();
+
+  const u = hdriSky.uniforms;
+  u.uSunDir.value.copy(_sunDir);
+  u.uMoonDir.value.copy(_moonDir);
+  u.uTime.value = elapsedSec;
+
+  const nightFactor = THREE.MathUtils.lerp(k0.night, k1.night, smoothF);
+  u.uNightFactor.value = nightFactor;
+  u.uTwilightFactor.value = THREE.MathUtils.lerp(k0.twi, k1.twi, smoothF);
+
+  lerpCycleColor(u.uTopColor.value, k0.top, k1.top, smoothF);
+  lerpCycleColor(u.uMidColor.value, k0.mid, k1.mid, smoothF);
+  lerpCycleColor(u.uHorizonColor.value, k0.hor, k1.hor, smoothF);
+  lerpCycleColor(u.uGroundColor.value, k0.gnd, k1.gnd, smoothF);
+  lerpCycleColor(u.uSunColor.value, k0.sun, k1.sun, smoothF);
+  lerpCycleColor(u.uCloudLitColor.value, k0.cLit, k1.cLit, smoothF);
+  lerpCycleColor(u.uCloudShadeColor.value, k0.cShd, k1.cShd, smoothF);
+
+  // Re-bake live HDRI IBL reflections periodically as sky, clouds & sun evolve
+  hdriSky.bakeEnvironment(false, elapsedSec);
+
+  scene.background.copy(u.uHorizonColor.value);
+  scene.fog.color.copy(u.uHorizonColor.value);
+  scene.fog.density = THREE.MathUtils.lerp(k0.fogD, k1.fogD, smoothF);
+
+  // Directional light follows sun during day and cool moon at night (reusing shadow map!)
+  const activeDir = _sunDir.y >= -0.05 ? _sunDir : _moonDir;
+  sunLight.position.copy(activeDir).multiplyScalar(92);
+  lerpCycleColor(sunLight.color, k0.sun, k1.sun, smoothF);
+  sunLight.intensity = THREE.MathUtils.lerp(k0.sunI, k1.sunI, smoothF);
+
+  lerpCycleColor(hemiLight.color, k0.hSky, k1.hSky, smoothF);
+  lerpCycleColor(hemiLight.groundColor, k0.hGnd, k1.hGnd, smoothF);
+  hemiLight.intensity = THREE.MathUtils.lerp(k0.hI, k1.hI, smoothF);
+
+  scene.environmentIntensity = THREE.MathUtils.lerp(k0.envI, k1.envI, smoothF);
+  renderer.toneMappingExposure = THREE.MathUtils.lerp(k0.exp, k1.exp, smoothF);
+
+  // Tune bloom dynamically: crisp subtle halo in daylight, rich glowing aura at night
+  bloomPass.strength = THREE.MathUtils.lerp(0.24, 0.72, nightFactor);
+  bloomPass.threshold = THREE.MathUtils.lerp(1.06, 0.76, nightFactor);
+
+  return nightFactor;
+}
 
 // --- Build World & Character ---
 const town = createWesternTown();
@@ -358,6 +416,8 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+  bloomPass.resolution.set(window.innerWidth, window.innerHeight);
 });
 
 // --- Collision Resolution (Circle vs AABB) ---
@@ -817,8 +877,11 @@ function animate() {
     }
   }
 
-  // Update living world (lantern flicker, swinging saloon doors, rolling tumbleweeds)
-  town.update(dt, elapsed, playerPos);
+  // Update day/night cycle & sky atmosphere
+  const nightFactor = updateDayNightCycle(dt, elapsed);
+
+  // Update living world (emissive glow, lantern flicker, swinging saloon doors, rolling tumbleweeds)
+  town.update(dt, elapsed, playerPos, nightFactor);
 
   // Update boot dust particles
   for (let i = dustParticles.length - 1; i >= 0; i--) {
@@ -884,7 +947,7 @@ function animate() {
     updateHUD(isGrounded ? speedMode : 'Skok');
   }
 
-  renderer.render(scene, camera);
+  composer.render();
 }
 
 animate();
