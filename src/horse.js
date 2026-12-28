@@ -561,7 +561,7 @@ export function createHorse(preset, x, z, rotY = 0) {
   root.name = `Horse_${preset.id}`;
   root.position.set(x, 0, z);
   root.rotation.y = rotY;
-  root.scale.setScalar((preset.scale || 1.0) * 1.18);
+  root.scale.setScalar((preset.scale || 1.0) * 0.90);
 
   // Ground contact shadow
   const shadow = new THREE.Mesh(
@@ -1402,7 +1402,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       return seatAnchor.getWorldPosition(out);
     },
     getMountSidePosition(side = -1, out = new THREE.Vector3()) {
-      const localOffset = new THREE.Vector3(side * 1.3, 0, -0.04);
+      const localOffset = new THREE.Vector3(side * 1.06, 0, -0.04);
       localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), facing);
       out.set(root.position.x + localOffset.x, root.position.y, root.position.z + localOffset.z);
       return out;
