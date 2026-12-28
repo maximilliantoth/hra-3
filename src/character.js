@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   createBuckskinPBR,
   createLeatherPBR,
@@ -9,7 +8,7 @@ import {
   createSkinPBR,
   createHairPBR,
   createEyeTexture,
-} from './textures.js?v=12';
+} from './textures.js?v=13';
 
 function makePBRMaterial(pbr, extra = {}) {
   return new THREE.MeshStandardMaterial({
@@ -893,139 +892,7 @@ export function createOldShatterhandCharacter() {
   root.add(contactShadow);
 
   // =========================================================
-  // LOAD REAL RIGGED SKINNEDMESH HUMAN (Mixamo / Three.js GLB)
-  // =========================================================
-  const fallbackGroup = pelvis; // Keep procedural rig visible only while loading or if offline
-  let mixer = null;
-  let actions = null;
-  let currentAnim = 'Idle';
-  let gltfLoaded = false;
-
-  const modelUrls = [
-    'https://threejs.org/examples/models/gltf/Soldier.glb',
-    'https://cdn.jsdelivr.net/gh/mrdoob/three.js@0.170.0/examples/models/gltf/Soldier.glb',
-  ];
-
-  const gltfLoader = new GLTFLoader();
-  gltfLoader.setCrossOrigin('anonymous');
-
-  function findBone(rootObj, candidates) {
-    let found = null;
-    rootObj.traverse((node) => {
-      if (found) return;
-      const n = (node.name || '').toLowerCase();
-      for (let i = 0; i < candidates.length; i++) {
-        if (n.includes(candidates[i])) {
-          found = node;
-          break;
-        }
-      }
-    });
-    return found;
-  }
-
-  function applyLoadedModel(gltf) {
-    const model = gltf.scene;
-    model.name = 'RealisticRiggedCharacter';
-    // Soldier.glb faces -Z in local space; rotate 180 deg to face +Z matching playerFacing
-    model.rotation.y = Math.PI;
-    model.scale.setScalar(1.02);
-
-    model.traverse((node) => {
-      if (node.isMesh || node.isSkinnedMesh) {
-        node.castShadow = true;
-        node.receiveShadow = true;
-        node.frustumCulled = false;
-        if (node.material) {
-          const mats = Array.isArray(node.material) ? node.material : [node.material];
-          mats.forEach((m) => {
-            m.envMapIntensity = 0.85;
-            m.needsUpdate = true;
-          });
-        }
-      }
-    });
-
-    // Align feet cleanly to y = 0
-    model.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(model);
-    if (isFinite(box.min.y)) {
-      model.position.y -= box.min.y;
-    }
-
-    // Attach sculpted Western frontier hat to real skeleton Head bone
-    const headBone = findBone(model, ['headtop_end', 'head']);
-    if (headBone) {
-      // If we hit HeadTop_End, go up to actual Head bone
-      const targetHead = headBone.name.toLowerCase().includes('end') && headBone.parent
-        ? headBone.parent
-        : headBone;
-      const hatOnBone = createFrontierHat(hatMat, leatherDarkMat, brassMat);
-      hatOnBone.position.set(0, 14.5, 1.5);
-      hatOnBone.rotation.x = -0.06;
-      // Scale up to match Mixamo bone space (~cm scale inside Soldier.glb)
-      const headScale = new THREE.Vector3();
-      targetHead.getWorldScale(headScale);
-      const inv = headScale.x > 0.001 ? 1 / headScale.x : 100;
-      hatOnBone.scale.setScalar(inv * 0.98);
-      targetHead.add(hatOnBone);
-    }
-
-    // Attach Henry lever-action rifle directly to Spine2 bone so it moves with breathing & running
-    const spineBone = findBone(model, ['spine2', 'spine1', 'spine']);
-    if (spineBone) {
-      const rifleOnBone = createHenryRifle(woodStockMat, brassMat, steelMat, leatherDarkMat);
-      const spScale = new THREE.Vector3();
-      spineBone.getWorldScale(spScale);
-      const inv = spScale.x > 0.001 ? 1 / spScale.x : 100;
-      rifleOnBone.scale.setScalar(inv * 0.92);
-      rifleOnBone.position.set(0.03 * inv, 0.08 * inv, -0.17 * inv);
-      rifleOnBone.rotation.z = -0.62;
-      rifleOnBone.rotation.y = Math.PI;
-      spineBone.add(rifleOnBone);
-    }
-
-    // Setup real skeletal AnimationMixer with Idle / Walk / Run clips
-    mixer = new THREE.AnimationMixer(model);
-    actions = {};
-    gltf.animations.forEach((clip) => {
-      const lower = clip.name.toLowerCase();
-      if (lower.includes('idle')) actions.Idle = mixer.clipAction(clip);
-      else if (lower.includes('walk')) actions.Walk = mixer.clipAction(clip);
-      else if (lower.includes('run')) actions.Run = mixer.clipAction(clip);
-    });
-
-    if (actions.Idle) {
-      actions.Idle.play();
-      actions.Idle.setEffectiveWeight(1);
-    }
-    if (actions.Walk) {
-      actions.Walk.play();
-      actions.Walk.setEffectiveWeight(0);
-    }
-    if (actions.Run) {
-      actions.Run.play();
-      actions.Run.setEffectiveWeight(0);
-    }
-
-    fallbackGroup.visible = false;
-    root.add(model);
-    gltfLoaded = true;
-  }
-
-  function tryLoadModel(index = 0) {
-    if (index >= modelUrls.length) return;
-    gltfLoader.load(
-      modelUrls[index],
-      (gltf) => applyLoadedModel(gltf),
-      undefined,
-      () => tryLoadModel(index + 1)
-    );
-  }
-  tryLoadModel(0);
-
-  // =========================================================
-  // NATURAL BIOMECHANICAL ANIMATION ENGINE
+  // NATURAL BIOMECHANICAL ANIMATION ENGINE (Cowboy / Zálesák)
   // =========================================================
   let gaitPhase = 0;
   let idleTime = 0;
@@ -1034,36 +901,6 @@ export function createOldShatterhandCharacter() {
 
   function updateAnimation(dt, speedRatio, isGrounded) {
     const k = Math.min(1, dt * 10);
-
-    // If real rigged SkinnedMesh GLB is loaded, drive its skeletal AnimationMixer
-    if (gltfLoaded && mixer && actions) {
-      let target = 'Idle';
-      if (!isGrounded) {
-        target = 'Run';
-      } else if (speedRatio > 0.72) {
-        target = 'Run';
-      } else if (speedRatio > 0.05) {
-        target = 'Walk';
-      }
-
-      const blendRate = Math.min(1, dt * 8);
-      ['Idle', 'Walk', 'Run'].forEach((name) => {
-        const act = actions[name];
-        if (!act) return;
-        const goal = name === target ? 1.0 : 0.0;
-        const w = lerp(act.getEffectiveWeight(), goal, blendRate);
-        act.setEffectiveWeight(w);
-        if (name === 'Walk' && target === 'Walk') {
-          act.setEffectiveTimeScale(1.1);
-        } else if (name === 'Run') {
-          act.setEffectiveTimeScale(isGrounded ? 1.05 : 0.55);
-        }
-      });
-
-      currentAnim = target;
-      mixer.update(dt);
-      return;
-    }
 
     if (!isGrounded) {
       // Dynamic mid-air jump pose with tucked legs and balancing arms
