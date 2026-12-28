@@ -10,8 +10,8 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=29';
-import { createClothSimulation } from './cloth.js?v=29';
+} from './textures.js?v=30';
+import { createClothSimulation } from './cloth.js?v=30';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {
@@ -1007,186 +1007,6 @@ export function createWesternTown() {
   });
 
   // --- 4. Street Props & Open-World Desert Storytelling ---
-  const clothSim = createClothSimulation();
-  const makeClothMat = (hex, seed) =>
-    makePBRMaterial(createCanvasFabricPBR(hex, seed, 2, 2), {
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      side: THREE.DoubleSide,
-    });
-
-  // Helper: tall timber flagpole with fluttering Verlet cloth flag
-  function addFlagPole(fx, fz, poleH, flagW, flagH, hex, seed, rotY = 0) {
-    const fy = sampleTerrainY(fx, fz);
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.08, poleH, 8),
-      postWoodMat
-    );
-    pole.position.set(fx, fy + poleH * 0.5, fz);
-    pole.castShadow = true;
-    group.add(pole);
-
-    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), shared.brassMat);
-    finial.position.set(fx, fy + poleH + 0.06, fz);
-    group.add(finial);
-
-    clothSim.addCloth({
-      parent: group,
-      width: flagW,
-      height: flagH,
-      segX: 8,
-      segY: 5,
-      material: makeClothMat(hex, seed),
-      position: new THREE.Vector3(fx + 0.05, fy + poleH - flagH * 0.5 - 0.1, fz),
-      rotation: new THREE.Euler(0, rotY, 0),
-      pinMode: 'left',
-      gravity: -2.2,
-      windFactor: 1.35,
-      damping: 0.94,
-    });
-  }
-
-  // Helper: overhead rope clothesline / festival string with swaying fabric banners
-  function addClothBannerLine(x1, y1, z1, x2, y2, z2, count, colors) {
-    const p1 = new THREE.Vector3(x1, y1, z1);
-    const p2 = new THREE.Vector3(x2, y2, z2);
-    const ropeLen = p1.distanceTo(p2);
-    const mid = p1.clone().add(p2).multiplyScalar(0.5);
-    const rope = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.02, ropeLen, 6),
-      shared.railMat
-    );
-    rope.position.copy(mid);
-    rope.quaternion.setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0),
-      p2.clone().sub(p1).normalize()
-    );
-    group.add(rope);
-
-    const dirYaw = Math.atan2(x2 - x1, z2 - z1) - Math.PI / 2;
-    for (let i = 0; i < count; i++) {
-      const t = (i + 1) / (count + 1);
-      const px = THREE.MathUtils.lerp(x1, x2, t);
-      const py = THREE.MathUtils.lerp(y1, y2, t) - 0.02;
-      const pz = THREE.MathUtils.lerp(z1, z2, t);
-      const cw = 0.85 + (i % 2) * 0.25;
-      const ch = 0.95 + (i % 3) * 0.22;
-      clothSim.addCloth({
-        parent: group,
-        width: cw,
-        height: ch,
-        segX: 5,
-        segY: 6,
-        material: makeClothMat(colors[i % colors.length], 910 + i * 17),
-        position: new THREE.Vector3(px, py, pz),
-        rotation: new THREE.Euler(0, dirYaw, 0),
-        pinMode: 'top',
-        gravity: -7.5,
-        windFactor: 0.95,
-        damping: 0.95,
-      });
-    }
-  }
-
-  // Flags on village buildings & Sheriff/Hotel/Bank/Saloon
-  addFlagPole(9.2, 12.2, 6.2, 1.9, 1.15, '#2b4f6e', 751, 0);
-  addFlagPole(9.2, -2.0, 5.8, 1.65, 1.0, '#9c3b28', 752, 0.1);
-  addFlagPole(-9.0, -19.5, 6.0, 1.75, 1.05, '#c7953e', 753, -0.05);
-  addFlagPole(-9.2, 0.8, 5.6, 1.6, 0.95, '#7e2a21', 754, 0.08);
-
-  // Fluttering ranch pennants atop the Horse Corral gate posts
-  addFlagPole(-2.4, corralBounds.maxZ, 4.9, 1.35, 0.72, '#b23a28', 761, 0);
-  addFlagPole(2.4, corralBounds.maxZ, 4.9, 1.35, 0.72, '#d49d3f', 762, 0);
-
-  //Overhead laundry & western festival cloth banners across the main street
-  addClothBannerLine(-9.8, 6.6, -14.8, 9.8, 6.6, -14.8, 6, [
-    '#e8d7b6', '#9e3b2a', '#4f6c82', '#d4a14a', '#7c8b68', '#c88c62',
-  ]);
-  addClothBannerLine(-9.8, 6.4, 6.2, 9.8, 6.4, 6.2, 5, [
-    '#d9c39b', '#8d2f23', '#3b5c66', '#cc923b', '#e6d7bd',
-  ]);
-
-  // Billowing rear canvas flap on the parked Prairie Wagon
-  clothSim.addCloth({
-    parent: group,
-    width: 1.95,
-    height: 1.45,
-    segX: 6,
-    segY: 6,
-    material: makeClothMat('#e6d4b3', 775),
-    position: new THREE.Vector3(-5.65, 2.52, -31.35),
-    rotation: new THREE.Euler(0, 0.25, 0),
-    pinMode: 'top',
-    gravity: -7.2,
-    windFactor: 0.85,
-    damping: 0.95,
-  });
-
-  // Open-world desert outpost shade canopies & camp flags (visible when riding across the whole map!)
-  const campSpots = [
-    { x: 0, z: -92, color: '#9c3b28', rot: 0.2 },
-    { x: 76, z: 12, color: '#3b6472', rot: -0.4 },
-    { x: -78, z: 16, color: '#c7953e', rot: 0.5 },
-    { x: 6, z: 86, color: '#7d8a64', rot: -0.15 },
-  ];
-  campSpots.forEach((camp, idx) => {
-    const cy = sampleTerrainY(camp.x, camp.z);
-    const cg = new THREE.Group();
-    cg.position.set(camp.x, cy, camp.z);
-    cg.rotation.y = camp.rot;
-
-    // 4 timber canopy poles
-    const halfW = 2.4;
-    const halfD = 1.9;
-    const poleH = 2.9;
-    [
-      [-halfW, -halfD],
-      [halfW, -halfD],
-      [-halfW, halfD],
-      [halfW, halfD],
-    ].forEach(([px, pz]) => {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, poleH, 0.14), postWoodMat);
-      p.position.set(px, poleH * 0.5, pz);
-      p.castShadow = true;
-      cg.add(p);
-    });
-    group.add(cg);
-
-    // Billowing overhead canvas shade sail (pinned at 4 corners)
-    clothSim.addCloth({
-      parent: cg,
-      width: halfW * 2.02,
-      height: halfD * 2.02,
-      segX: 8,
-      segY: 6,
-      material: makeClothMat('#e8d6b4', 780 + idx * 11),
-      position: new THREE.Vector3(0, poleH + 0.02, -halfD),
-      rotation: new THREE.Euler(-Math.PI / 2, 0, 0),
-      pinMode: 'sides',
-      gravity: -2.4,
-      windFactor: 0.65,
-      damping: 0.94,
-    });
-
-    // Hanging colored camp drape on rear edge
-    clothSim.addCloth({
-      parent: cg,
-      width: halfW * 1.95,
-      height: 1.5,
-      segX: 7,
-      segY: 5,
-      material: makeClothMat(camp.color, 790 + idx * 13),
-      position: new THREE.Vector3(0, poleH, -halfD),
-      rotation: new THREE.Euler(0, 0, 0),
-      pinMode: 'top',
-      gravity: -6.8,
-      windFactor: 1.1,
-      damping: 0.95,
-    });
-
-    // Tall outpost flag beside each desert camp
-    addFlagPole(camp.x + 3.2, camp.z + 2.0, 5.4, 1.7, 1.0, camp.color, 795 + idx * 7, camp.rot);
-  });
-
   // Street lantern posts along the main dusty road
   const postWoodMat = makePBRMaterial(createWoodPlankPBR('#4b311d', 470, true, 1, 2), {
     normalScale: new THREE.Vector2(0.85, 0.85),
@@ -1361,6 +1181,182 @@ export function createWesternTown() {
   addLanternPost(corralGroup, 3.2, corralBounds.maxZ + 0.55, postWoodMat, shared.ironMat, shared.lanternGlowMat, lanternLights);
 
   group.add(corralGroup);
+
+  // --- Real-Time Verlet Cloth Simulation across village & open desert ---
+  // (Placed after postWoodMat & corralBounds initialization)
+  const clothSim = createClothSimulation();
+  const makeClothMat = (hex, seed) =>
+    makePBRMaterial(createCanvasFabricPBR(hex, seed, 2, 2), {
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      side: THREE.DoubleSide,
+    });
+
+  function addFlagPole(fx, fz, poleH, flagW, flagH, hex, seed, rotY = 0) {
+    const fy = sampleTerrainY(fx, fz);
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.08, poleH, 8),
+      postWoodMat
+    );
+    pole.position.set(fx, fy + poleH * 0.5, fz);
+    pole.castShadow = true;
+    group.add(pole);
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), shared.brassMat);
+    finial.position.set(fx, fy + poleH + 0.06, fz);
+    group.add(finial);
+
+    clothSim.addCloth({
+      parent: group,
+      width: flagW,
+      height: flagH,
+      segX: 8,
+      segY: 5,
+      material: makeClothMat(hex, seed),
+      position: new THREE.Vector3(fx + 0.05, fy + poleH - flagH * 0.5 - 0.1, fz),
+      rotation: new THREE.Euler(0, rotY, 0),
+      pinMode: 'left',
+      gravity: -2.2,
+      windFactor: 1.35,
+      damping: 0.94,
+    });
+  }
+
+  function addClothBannerLine(x1, y1, z1, x2, y2, z2, count, colors) {
+    const p1 = new THREE.Vector3(x1, y1, z1);
+    const p2 = new THREE.Vector3(x2, y2, z2);
+    const ropeLen = p1.distanceTo(p2);
+    const mid = p1.clone().add(p2).multiplyScalar(0.5);
+    const rope = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.02, 0.02, ropeLen, 6),
+      shared.railMat
+    );
+    rope.position.copy(mid);
+    rope.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      p2.clone().sub(p1).normalize()
+    );
+    group.add(rope);
+
+    const dirYaw = Math.atan2(x2 - x1, z2 - z1) - Math.PI / 2;
+    for (let i = 0; i < count; i++) {
+      const t = (i + 1) / (count + 1);
+      const px = THREE.MathUtils.lerp(x1, x2, t);
+      const py = THREE.MathUtils.lerp(y1, y2, t) - 0.02;
+      const pz = THREE.MathUtils.lerp(z1, z2, t);
+      const cw = 0.85 + (i % 2) * 0.25;
+      const ch = 0.95 + (i % 3) * 0.22;
+      clothSim.addCloth({
+        parent: group,
+        width: cw,
+        height: ch,
+        segX: 5,
+        segY: 6,
+        material: makeClothMat(colors[i % colors.length], 910 + i * 17),
+        position: new THREE.Vector3(px, py, pz),
+        rotation: new THREE.Euler(0, dirYaw, 0),
+        pinMode: 'top',
+        gravity: -7.5,
+        windFactor: 0.95,
+        damping: 0.95,
+      });
+    }
+  }
+
+  // Flags on village buildings & Sheriff/Hotel/Bank/Saloon
+  addFlagPole(9.2, 12.2, 6.2, 1.9, 1.15, '#2b4f6e', 751, 0);
+  addFlagPole(9.2, -2.0, 5.8, 1.65, 1.0, '#9c3b28', 752, 0.1);
+  addFlagPole(-9.0, -19.5, 6.0, 1.75, 1.05, '#c7953e', 753, -0.05);
+  addFlagPole(-9.2, 0.8, 5.6, 1.6, 0.95, '#7e2a21', 754, 0.08);
+
+  // Fluttering ranch pennants atop the Horse Corral gate posts
+  addFlagPole(-2.4, corralBounds.maxZ, 4.9, 1.35, 0.72, '#b23a28', 761, 0);
+  addFlagPole(2.4, corralBounds.maxZ, 4.9, 1.35, 0.72, '#d49d3f', 762, 0);
+
+  // Overhead laundry & western festival cloth banners across the main street
+  addClothBannerLine(-9.8, 6.6, -14.8, 9.8, 6.6, -14.8, 6, [
+    '#e8d7b6', '#9e3b2a', '#4f6c82', '#d4a14a', '#7c8b68', '#c88c62',
+  ]);
+  addClothBannerLine(-9.8, 6.4, 6.2, 9.8, 6.4, 6.2, 5, [
+    '#d9c39b', '#8d2f23', '#3b5c66', '#cc923b', '#e6d7bd',
+  ]);
+
+  // Billowing rear canvas flap on the parked Prairie Wagon
+  clothSim.addCloth({
+    parent: group,
+    width: 1.95,
+    height: 1.45,
+    segX: 6,
+    segY: 6,
+    material: makeClothMat('#e6d4b3', 775),
+    position: new THREE.Vector3(-5.65, 2.52, -31.35),
+    rotation: new THREE.Euler(0, 0.25, 0),
+    pinMode: 'top',
+    gravity: -7.2,
+    windFactor: 0.85,
+    damping: 0.95,
+  });
+
+  // Open-world desert outpost shade canopies & camp flags
+  const campSpots = [
+    { x: 0, z: -92, color: '#9c3b28', rot: 0.2 },
+    { x: 76, z: 12, color: '#3b6472', rot: -0.4 },
+    { x: -78, z: 16, color: '#c7953e', rot: 0.5 },
+    { x: 6, z: 86, color: '#7d8a64', rot: -0.15 },
+  ];
+  campSpots.forEach((camp, idx) => {
+    const cy = sampleTerrainY(camp.x, camp.z);
+    const cg = new THREE.Group();
+    cg.position.set(camp.x, cy, camp.z);
+    cg.rotation.y = camp.rot;
+
+    const halfW = 2.4;
+    const halfD = 1.9;
+    const poleH = 2.9;
+    [
+      [-halfW, -halfD],
+      [halfW, -halfD],
+      [-halfW, halfD],
+      [halfW, halfD],
+    ].forEach(([px, pz]) => {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, poleH, 0.14), postWoodMat);
+      p.position.set(px, poleH * 0.5, pz);
+      p.castShadow = true;
+      cg.add(p);
+    });
+    group.add(cg);
+
+    clothSim.addCloth({
+      parent: cg,
+      width: halfW * 2.02,
+      height: halfD * 2.02,
+      segX: 8,
+      segY: 6,
+      material: makeClothMat('#e8d6b4', 780 + idx * 11),
+      position: new THREE.Vector3(0, poleH + 0.02, -halfD),
+      rotation: new THREE.Euler(-Math.PI / 2, 0, 0),
+      pinMode: 'sides',
+      gravity: -2.4,
+      windFactor: 0.65,
+      damping: 0.94,
+    });
+
+    clothSim.addCloth({
+      parent: cg,
+      width: halfW * 1.95,
+      height: 1.5,
+      segX: 7,
+      segY: 5,
+      material: makeClothMat(camp.color, 790 + idx * 13),
+      position: new THREE.Vector3(0, poleH, -halfD),
+      rotation: new THREE.Euler(0, 0, 0),
+      pinMode: 'top',
+      gravity: -6.8,
+      windFactor: 1.1,
+      damping: 0.95,
+    });
+
+    addFlagPole(camp.x + 3.2, camp.z + 2.0, 5.4, 1.7, 1.0, camp.color, 795 + idx * 7, camp.rot);
+  });
 
   // Water trough outside the Hotel / Saloon edge
   const trough = new THREE.Group();
