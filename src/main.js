@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=7';
-import { createWesternTown } from './town.js?v=7';
+import { createOldShatterhandCharacter } from './character.js?v=8';
+import { createWesternTown } from './town.js?v=8';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -131,7 +131,7 @@ let lastMouseX = 0;
 let lastMouseY = 0;
 let camYaw = 0; // 0 looks toward -Z from behind player
 let camPitch = 0.2;
-const camDistances = [5.6, 8.2, 4.0];
+const camDistances = [3.3, 5.2, 2.4];
 let camDistIndex = 0;
 let camDist = camDistances[camDistIndex];
 
@@ -305,7 +305,7 @@ function lerpAngle(a, b, t) {
 // --- Main Loop ---
 const clock = new THREE.Clock();
 let elapsed = 0;
-const smoothCamPos = new THREE.Vector3(0, 4.5, 20);
+const smoothCamPos = new THREE.Vector3(0, 2.6, 15.2);
 const smoothLookAt = new THREE.Vector3(0, 1.8, 12);
 
 function animate() {
@@ -442,7 +442,7 @@ function animate() {
     const verticalOffset = Math.sin(camPitch) * camDist;
     desiredCamPos = new THREE.Vector3(
       playerPos.x + Math.sin(camYaw) * horizontalDist,
-      playerPos.y + 1.85 + verticalOffset,
+      playerPos.y + 1.7 + verticalOffset,
       playerPos.z + Math.cos(camYaw) * horizontalDist
     );
     // Keep camera above desert sand while letting player look up at rooftops/sky
@@ -450,11 +450,11 @@ function animate() {
     if (desiredCamPos.y < camGround + 0.45) {
       desiredCamPos.y = camGround + 0.45;
     }
-    const lookUpBoost = Math.max(0, -camPitch) * 7.5;
-    const lookForward = Math.max(0, -camPitch) * 4.0;
+    const lookUpBoost = Math.max(0, -camPitch) * 6.5;
+    const lookForward = Math.max(0, -camPitch) * 3.5;
     desiredLookAt = new THREE.Vector3(
       playerPos.x - Math.sin(camYaw) * lookForward,
-      playerPos.y + 1.65 + lookUpBoost,
+      playerPos.y + 1.55 + lookUpBoost,
       playerPos.z - Math.cos(camYaw) * lookForward
     );
   }

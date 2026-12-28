@@ -6,7 +6,7 @@ import {
   createStoneTexture,
   createRoofTexture,
   createStripedAwningTexture,
-} from './textures.js?v=7';
+} from './textures.js?v=8';
 
 function addBox(parent, w, h, d, mat, x, y, z, shadow = true) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
