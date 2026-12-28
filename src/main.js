@@ -4,10 +4,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
-import { createWesternTown } from './town.js?v=36';
+import { createWesternTown } from './town.js?v=37';
 import { setTextureAnisotropy } from './textures.js?v=35';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
-import { createHDRISky } from './sky.js?v=1';
+import { createHDRISky } from './sky.js?v=2';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -72,7 +72,7 @@ composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
 // --- Day / Night Cycle Configuration ---
-const DAY_CYCLE_SECONDS = 100; // Full 24h cycle in 100 seconds
+const DAY_CYCLE_SECONDS = 600; // Full 24h cycle in 10 minutes (600 seconds)
 let timeOfDay = 0.68; // Start at warm golden afternoon (0.0=midnight, 0.25=sunrise, 0.5=noon, 0.75=sunset)
 
 const CYCLE_KEYS = [

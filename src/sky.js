@@ -38,6 +38,30 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     return fract((p3.x + p3.y) * p3.z);
   }
 
+  vec3 hash33(vec3 p3) {
+    p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yxz + 33.33);
+    return fract((p3.xxy + p3.yxx) * p3.zyx);
+  }
+
+  vec3 starLayer(vec3 d, float scale, float threshold, float size, float intensity, float twSpeed, float seed) {
+    vec3 p = d * scale;
+    vec3 cell = floor(p);
+    float s = hash13(cell + seed);
+    if (s <= threshold) return vec3(0.0);
+
+    vec3 jitter = 0.24 + 0.52 * hash33(cell + seed + 19.3);
+    vec3 starDir = normalize(cell + jitter);
+    float dist = length(d - starDir) * scale;
+
+    float b = (s - threshold) / (1.0 - threshold);
+    float core = smoothstep(size, 0.0, dist);
+    float halo = exp(-dist * dist * (2.2 / max(size * size, 0.0001))) * 0.42;
+    float tw = 0.72 + 0.28 * sin(uTime * (twSpeed + b * 3.5) + s * 140.0);
+    vec3 tint = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.89, 0.72), hash13(cell + seed + 7.1));
+    return tint * (core * core + halo) * (0.45 + b * 1.15) * tw * intensity;
+  }
+
   float noise2D(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
@@ -108,14 +132,16 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
     // 4. Night sky: Milky Way band, multi-scale colored stars & cratered Moon
     if (uNightFactor > 0.01) {
-      // Tilted galactic plane for Milky Way
+      // Tilted galactic plane for Milky Way (seam-free planar projection)
       vec3 galAxis = normalize(vec3(0.58, 0.42, -0.70));
+      vec3 galU = normalize(cross(vec3(0.0, 1.0, 0.0), galAxis));
+      vec3 galV = cross(galAxis, galU);
       float galLat = abs(dot(d, galAxis));
       float galBand = exp(-galLat * galLat * 14.0) * smoothstep(-0.05, 0.25, y);
 
-      vec2 mwUV = vec2(atan(d.z, d.x) * 2.2, d.y * 3.4);
-      float mwStructure = fbm4(mwUV * 2.4 + vec2(3.1, -1.7));
-      float dustLane = smoothstep(0.38, 0.66, fbm3(mwUV * 4.8 + vec2(7.3, 2.2)));
+      vec2 mwUV = vec2(dot(d, galU), dot(d, galV)) * 2.8;
+      float mwStructure = fbm4(mwUV * 2.2 + vec2(3.1, -1.7));
+      float dustLane = smoothstep(0.38, 0.66, fbm3(mwUV * 4.4 + vec2(7.3, 2.2)));
       float mwIntensity = galBand * (0.35 + 0.95 * mwStructure) * (1.0 - 0.52 * dustLane);
 
       // Warm galactic core subtle tint + cool outer spiral arms
@@ -123,29 +149,18 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       vec3 mwCol = mix(vec3(0.24, 0.33, 0.56), vec3(0.56, 0.45, 0.62), pow(coreDot, 3.0));
       col += mwCol * mwIntensity * uNightFactor * 0.46;
 
-      // Crisp multi-layer twinkling stars with color temperature variety
+      // Crisp smooth round multi-layer twinkling stars with color temperature variety
       if (y > 0.01) {
         float horizonFade = smoothstep(0.01, 0.26, y);
 
-        // Layer A: dense faint stars
-        vec3 cellA = floor(d * 210.0);
-        float sA = hash13(cellA);
-        if (sA > 0.994) {
-          float b = (sA - 0.994) / 0.006;
-          float tw = 0.72 + 0.28 * sin(uTime * (1.8 + b * 4.0) + sA * 120.0);
-          vec3 starTint = mix(vec3(0.78, 0.86, 1.0), vec3(1.0, 0.91, 0.76), hash13(cellA + 7.1));
-          col += starTint * b * tw * horizonFade * uNightFactor * 1.15;
-        }
+        // Layer A: dense faint pinpoint stars
+        vec3 stars = starLayer(d, 175.0, 0.972, 0.14, 1.05, 1.8, 0.0);
+        // Layer B: medium bright stars
+        stars += starLayer(d, 105.0, 0.986, 0.13, 1.35, 2.2, 41.7);
+        // Layer C: sparse bright beacon stars (subtle HDR bloom catch!)
+        stars += starLayer(d, 62.0, 0.992, 0.11, 1.65, 2.6, 89.3);
 
-        // Layer B: sparse bright beacon stars (subtle HDR bloom catch!)
-        vec3 cellB = floor(d * 105.0);
-        float sB = hash13(cellB + 41.7);
-        if (sB > 0.9968) {
-          float b = (sB - 0.9968) / 0.0032;
-          float tw = 0.68 + 0.32 * sin(uTime * (2.6 + b * 5.0) + sB * 210.0);
-          vec3 starTint = mix(vec3(0.72, 0.86, 1.0), vec3(1.0, 0.82, 0.62), hash13(cellB + 13.3));
-          col += starTint * (0.9 + b * 1.25) * tw * horizonFade * uNightFactor * 1.45;
-        }
+        col += stars * horizonFade * uNightFactor;
       }
 
       // Detailed procedural Moon with maria shading & cool halo
@@ -211,6 +226,10 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float mist = exp(-abs(y) * 14.0) * 0.22;
     col = mix(col, uHorizonColor, mist);
 
+    // Subtle dithering to prevent color banding in smooth sky gradients
+    float dither = (hash12(gl_FragCoord.xy) - 0.5) * (1.0 / 255.0);
+    col = max(col + dither, 0.0);
+
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -239,7 +258,7 @@ export function createHDRISky(renderer, scene) {
     fragmentShader: SKY_FRAGMENT_SHADER,
   });
 
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(340, 48, 32), skyMat);
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(340, 64, 48), skyMat);
   skyMesh.frustumCulled = false;
   scene.add(skyMesh);
 

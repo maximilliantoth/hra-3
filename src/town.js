@@ -500,9 +500,11 @@ function createWesternBuilding(config, shared) {
     group.add(doorGlow);
 
     // Warm interior light bar seen through top of saloon batwing doors
+    const warmBackdropMat = shared.windowWarmMat.clone();
+    shared.registerWarmWindow(warmBackdropMat, true);
     const warmBackdrop = new THREE.Mesh(
       new THREE.PlaneGeometry(1.8, 0.95),
-      shared.windowWarmMat
+      warmBackdropMat
     );
     warmBackdrop.position.set(0, porchH + 1.95, halfD + 0.035);
     group.add(warmBackdrop);
@@ -549,7 +551,8 @@ function createWesternBuilding(config, shared) {
       if (f === 0 && Math.abs(wx) < 1.35) continue;
 
       const isWarm = isSaloon && f === 0 ? true : (seed + f * 3 + c * 7) % 3 !== 0;
-      const glassMat = isWarm ? shared.windowWarmMat : shared.windowDarkMat;
+      const glassMat = isWarm ? shared.windowWarmMat.clone() : shared.windowDarkMat;
+      if (isWarm) shared.registerWarmWindow(glassMat, isSaloon && f === 0);
       const winW = isSaloon && f === 0 ? 1.55 : 1.05;
       const winH = isSaloon && f === 0 ? 1.85 : 1.48;
       buildWindow(
@@ -576,7 +579,9 @@ function createWesternBuilding(config, shared) {
       sideGroup.rotation.y = side * (Math.PI / 2);
       [-1.5, 1.5].forEach((sz, idx) => {
         if (hasSideStairs && side === 1 && f <= 1) return;
-        const gMat = (seed + f + idx) % 2 === 0 ? shared.windowDarkMat : shared.windowWarmMat;
+        const isWarmSide = (seed + f + idx) % 2 !== 0;
+        const gMat = isWarmSide ? shared.windowWarmMat.clone() : shared.windowDarkMat;
+        if (isWarmSide) shared.registerWarmWindow(gMat, isSaloon && f === 0);
         buildWindow(sideGroup, 0.95, 1.35, sz, 0, 0, trimMat, gMat, shutterMat, barredGround && f === 0);
       });
       group.add(sideGroup);
@@ -705,8 +710,23 @@ export function createWesternTown() {
   const walkables = [];
   const locations = [];
   const lanternLights = [];
+  const warmWindows = [];
   const batwingRefs = [];
   const tumbleweeds = [];
+  let nightElapsedSec = 0;
+
+  const winWarmColor = new THREE.Color(0xffc978);
+  const winDarkColor = new THREE.Color(0x1d2b36);
+
+  function registerWarmWindow(mat, isSaloonGround = false) {
+    // Deterministic staggered timing: start dimming around ~60s into the night
+    const idx = warmWindows.length;
+    const r = Math.abs(Math.sin(idx * 12.9898 + 78.233) * 43758.5453) % 1;
+    const r2 = Math.abs(Math.sin(idx * 39.3468 + 11.135) * 24634.6345) % 1;
+    const turnOffAt = isSaloonGround ? 120 + r * 40 : 58 + r * 82;
+    const fadeDuration = 2.5 + r2 * 4.5;
+    warmWindows.push({ mat, turnOffAt, fadeDuration });
+  }
 
   // Shared PBR materials
   const shared = {
@@ -762,6 +782,7 @@ export function createWesternTown() {
       metalness: 0.0,
     }),
     lanternLights,
+    registerWarmWindow,
   };
 
   // --- 1. Expansive Sand & Gravel Open-World Terrain ---
@@ -1893,7 +1914,24 @@ export function createWesternTown() {
     const flicker = Math.sin(elapsed * 7.2) * 0.08 + Math.cos(elapsed * 13.5) * 0.04;
 
     // Warm emissive bloom response across windows & lanterns (brighter at dusk/night)
-    shared.windowWarmMat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 2.75, n);
+    const baseWindowEmissive = THREE.MathUtils.lerp(0.18, 2.75, n);
+    shared.windowWarmMat.emissiveIntensity = baseWindowEmissive;
+
+    // Track elapsed seconds into the night so windows gradually go dark starting ~1 min into night
+    if (n >= 0.7) {
+      nightElapsedSec += dt;
+    } else if (n < 0.4) {
+      nightElapsedSec = 0;
+    }
+
+    for (let i = 0; i < warmWindows.length; i++) {
+      const w = warmWindows[i];
+      const t = THREE.MathUtils.clamp((nightElapsedSec - w.turnOffAt) / w.fadeDuration, 0, 1);
+      const lit = 1 - t * t * (3 - 2 * t);
+      w.mat.emissiveIntensity = baseWindowEmissive * lit;
+      w.mat.color.copy(winDarkColor).lerp(winWarmColor, lit);
+    }
+
     shared.lanternGlowMat.emissiveIntensity = THREE.MathUtils.lerp(0.55, 4.2, n) + flicker * (0.25 + n * 0.9);
 
     // Flicker warm saloon & street lanterns subtly, scaling strongly at night
