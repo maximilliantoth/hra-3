@@ -10,7 +10,7 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=14';
+} from './textures.js?v=15';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {
@@ -440,12 +440,31 @@ function createWesternBuilding(config, shared) {
   // Front steps from sand/street onto boardwalk
   addBox(group, 3.2, porchH * 0.5, 0.48, shared.porchDeckMat, 0, porchH * 0.25, halfD + porchDepth + 0.24, true);
 
+  const cosY = Math.cos(rotY);
+  const sinY = Math.sin(rotY);
+  const extraColliders = [];
+  function pushLocalCollider(lx, lz, cw, cd, maxY) {
+    const wx = x + lx * cosY + lz * sinY;
+    const wz = z - lx * sinY + lz * cosY;
+    const extX = (cw * Math.abs(cosY) + cd * Math.abs(sinY)) / 2;
+    const extZ = (cw * Math.abs(sinY) + cd * Math.abs(cosY)) / 2;
+    extraColliders.push({
+      minX: wx - extX,
+      maxX: wx + extX,
+      minZ: wz - extZ,
+      maxZ: wz + extZ,
+      maxY,
+    });
+  }
+
   // Porch posts & covered roof overhang
   const porchRoofY = floorHeight + 0.3;
   const postCount = width > 10.5 ? 5 : 4;
   for (let i = 0; i < postCount; i++) {
     const px = -halfW + 0.18 + (i / (postCount - 1)) * (width - 0.36);
-    addBox(group, 0.22, porchRoofY - porchH, 0.22, trimMat, px, porchH + (porchRoofY - porchH) / 2, halfD + porchDepth - 0.22, true);
+    const pz = halfD + porchDepth - 0.22;
+    addBox(group, 0.22, porchRoofY - porchH, 0.22, trimMat, px, porchH + (porchRoofY - porchH) / 2, pz, true);
+    pushLocalCollider(px, pz, 0.26, 0.26, porchRoofY);
   }
 
   // Porch roof (solid timber roof or striped awning)
@@ -589,6 +608,10 @@ function createWesternBuilding(config, shared) {
     // Support posts under landing
     addBox(group, 0.16, porchH + floorHeight, 0.16, trimMat, halfW + 1.18, (porchH + floorHeight) / 2, halfD - 0.1, true);
     addBox(group, 0.16, porchH + floorHeight, 0.16, trimMat, halfW + 1.18, (porchH + floorHeight) / 2, halfD - 1.95, true);
+    pushLocalCollider(halfW + 1.18, halfD - 0.1, 0.22, 0.22, porchH + floorHeight);
+    pushLocalCollider(halfW + 1.18, halfD - 1.95, 0.22, 0.22, porchH + floorHeight);
+    // Block walking underneath the stair footprint
+    pushLocalCollider(halfW + 0.62, 0.0, 1.15, depth - 1.4, porchH + floorHeight * 0.65);
     // Diagonal rail stringer
     const railLen = Math.hypot(steps * 0.45, floorHeight);
     const railAngle = Math.atan2(floorHeight, steps * 0.45);
@@ -606,16 +629,24 @@ function createWesternBuilding(config, shared) {
   if (seed % 2 === 1) {
     addBarrel(group, -halfW + 0.9, porchH, halfD + 0.75, shared.barrelMat, shared.ironMat);
     addCrate(group, halfW - 1.0, porchH, halfD + 0.78, 0.78, shared.crateMat, 0.18);
+    pushLocalCollider(-halfW + 0.9, halfD + 0.75, 0.56, 0.56, porchH + 0.9);
+    pushLocalCollider(halfW - 1.0, halfD + 0.78, 0.78, 0.78, porchH + 0.68);
   } else {
     addCrate(group, -halfW + 1.0, porchH, halfD + 0.8, 0.74, shared.crateMat, -0.14);
     addBarrel(group, halfW - 0.85, porchH, halfD + 0.75, shared.barrelMat, shared.ironMat);
     addBarrel(group, halfW - 1.52, porchH, halfD + 0.82, shared.barrelMat, shared.ironMat);
+    pushLocalCollider(-halfW + 1.0, halfD + 0.8, 0.74, 0.74, porchH + 0.64);
+    pushLocalCollider(halfW - 0.85, halfD + 0.75, 0.56, 0.56, porchH + 0.9);
+    pushLocalCollider(halfW - 1.52, halfD + 0.82, 0.56, 0.56, porchH + 0.9);
   }
 
   // Hitching rail out front in the dusty gravel street
-  addHitchingRail(group, isSaloon ? -2.6 : 0, halfD + porchDepth + 1.85, isSaloon ? 3.8 : 3.2, shared.railMat);
+  const railZ = halfD + porchDepth + 1.85;
+  addHitchingRail(group, isSaloon ? -2.6 : 0, railZ, isSaloon ? 3.8 : 3.2, shared.railMat);
+  pushLocalCollider(isSaloon ? -2.6 : 0, railZ, isSaloon ? 4.0 : 3.4, 0.22, 1.08);
   if (isSaloon) {
-    addHitchingRail(group, 2.8, halfD + porchDepth + 1.85, 3.6, shared.railMat);
+    addHitchingRail(group, 2.8, railZ, 3.6, shared.railMat);
+    pushLocalCollider(2.8, railZ, 3.8, 0.22, 1.08);
   }
 
   // Compute world-space collision box for main building body
@@ -652,6 +683,7 @@ function createWesternBuilding(config, shared) {
   return {
     group,
     collider,
+    extraColliders,
     walkable,
     batwingDoors,
     doorWorld: new THREE.Vector3(x + Math.sin(rotY) * (halfD + 0.6), 0, z + Math.cos(rotY) * (halfD + 0.6)),
@@ -801,6 +833,14 @@ export function createWesternTown() {
     mesa.rotation.y = i * 0.7;
     mesa.receiveShadow = true;
     group.add(mesa);
+    const r = m.rBot * 0.86;
+    colliders.push({
+      minX: m.x - r,
+      maxX: m.x + r,
+      minZ: m.z - r,
+      maxZ: m.z + r,
+      maxY: m.h,
+    });
   });
 
   // --- 3. The Saloon + 5 Distinct 3-Story Western Houses ---
@@ -953,6 +993,11 @@ export function createWesternTown() {
     const built = createWesternBuilding(cfg, shared);
     group.add(built.group);
     colliders.push(built.collider);
+    if (built.extraColliders) {
+      for (let i = 0; i < built.extraColliders.length; i++) {
+        colliders.push(built.extraColliders[i]);
+      }
+    }
     walkables.push(built.walkable);
     locations.push(built.location);
     if (built.batwingDoors) {
@@ -974,6 +1019,13 @@ export function createWesternTown() {
     [8.4, 24],
   ].forEach(([lx, lz]) => {
     addLanternPost(group, lx, lz, postWoodMat, shared.ironMat, shared.lanternGlowMat, lanternLights);
+    colliders.push({
+      minX: lx - 0.14,
+      maxX: lx + 0.14,
+      minZ: lz - 0.14,
+      maxZ: lz + 0.14,
+      maxY: 3.6,
+    });
   });
 
   // Covered prairie wagon parked near the town edge
@@ -1070,6 +1122,14 @@ export function createWesternTown() {
     cactusTrunks.setMatrixAt(idx, dummy.matrix);
     instColor.setHSL(0.27 + (iRand() - 0.5) * 0.04, 0.28, 0.31 + (iRand() - 0.5) * 0.08);
     cactusTrunks.setColorAt(idx, instColor);
+    const cr = 0.32 * sc;
+    colliders.push({
+      minX: cx - cr,
+      maxX: cx + cr,
+      minZ: cz - cr,
+      maxZ: cz + cr,
+      maxY: cy + 3.8 * sc,
+    });
 
     const parts = [
       { lx: -0.52, ly: 2.05, lz: 0, rz: Math.PI / 2, sy: 0.95 },
@@ -1140,6 +1200,13 @@ export function createWesternTown() {
     const shade = 0.46 + (iRand() - 0.5) * 0.14;
     instColor.setHSL(0.08 + (iRand() - 0.5) * 0.02, 0.28, shade);
     rockInstanced.setColorAt(i, instColor);
+    colliders.push({
+      minX: rx - sx * 0.72,
+      maxX: rx + sx * 0.72,
+      minZ: rz - sz * 0.72,
+      maxZ: rz + sz * 0.72,
+      maxY: ry + sy * 1.25,
+    });
   }
   rockInstanced.instanceMatrix.needsUpdate = true;
   if (rockInstanced.instanceColor) rockInstanced.instanceColor.needsUpdate = true;

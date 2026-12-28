@@ -8,7 +8,7 @@ import {
   createSkinPBR,
   createHairPBR,
   createEyeTexture,
-} from './textures.js?v=14';
+} from './textures.js?v=15';
 
 function makePBRMaterial(pbr, extra = {}) {
   return new THREE.MeshStandardMaterial({
