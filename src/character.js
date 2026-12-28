@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createCanvasFabricPBR, createLeatherPBR, createMetalPBR } from './textures.js?v=19';
+import { createLeatherPBR, createMetalPBR, createWoodPlankPBR } from './textures.js?v=20';
 
 function makePBRMaterial(pbr, extra = {}) {
   return new THREE.MeshStandardMaterial({
@@ -13,7 +13,7 @@ function makePBRMaterial(pbr, extra = {}) {
   });
 }
 
-// Compute exact bone-local transform so a rigid attachment (hat/cowl) aligns to root space (+Z front, +Y up)
+// Compute exact bone-local transform so a rigid attachment aligns to root space (+Z front, +Y up)
 function alignAttachmentToRootSpace(attachment, bone, offsetInMeters) {
   bone.updateWorldMatrix(true, false);
   const boneWorldPos = new THREE.Vector3();
@@ -31,279 +31,18 @@ function alignAttachmentToRootSpace(attachment, bone, offsetInMeters) {
   attachment.position.copy(localOffset);
 }
 
-// Find bone index inside a THREE.Skeleton matching any candidate substring (prefers exact/non-end)
-function findBoneIndex(skeleton, candidates) {
-  for (let c = 0; c < candidates.length; c++) {
-    const key = candidates[c];
-    for (let i = 0; i < skeleton.bones.length; i++) {
-      const n = (skeleton.bones[i].name || '').toLowerCase();
-      if (n.includes(key) && !n.includes('end')) return i;
-    }
-  }
-  return 0;
-}
-
-// Build a REAL SkinnedMesh dark forest-green & brown duster coat fitted to Soldier.glb's skeleton
-function buildSkinnedDusterCoat(model, baseSkinned, greenClothMat, brownLeatherMat) {
-  const skeleton = baseSkinned.skeleton;
-  model.updateMatrixWorld(true);
-
-  const getBonePosInModel = (idx) => {
-    const v = new THREE.Vector3();
-    skeleton.bones[idx].getWorldPosition(v);
-    return model.worldToLocal(v);
-  };
-
-  const iHips = findBoneIndex(skeleton, ['hips']);
-  const iSpine = findBoneIndex(skeleton, ['spine']);
-  const iSpine1 = findBoneIndex(skeleton, ['spine1']);
-  const iSpine2 = findBoneIndex(skeleton, ['spine2']);
-  const iNeck = findBoneIndex(skeleton, ['neck']);
-  const iLUpLeg = findBoneIndex(skeleton, ['leftupleg']);
-  const iRUpLeg = findBoneIndex(skeleton, ['rightupleg']);
-  const iLLeg = findBoneIndex(skeleton, ['leftleg']);
-  const iRLeg = findBoneIndex(skeleton, ['rightleg']);
-  const iLShldr = findBoneIndex(skeleton, ['leftarm', 'leftshoulder']);
-  const iRShldr = findBoneIndex(skeleton, ['rightarm', 'rightshoulder']);
-
-  const pHips = getBonePosInModel(iHips);
-  const pSpine = getBonePosInModel(iSpine);
-  const pSpine2 = getBonePosInModel(iSpine2);
-  const pNeck = getBonePosInModel(iNeck);
-  const pLShldr = getBonePosInModel(iLShldr);
-  const pRShldr = getBonePosInModel(iRShldr);
-  const pLLeg = getBonePosInModel(iLLeg);
-
-  // Measure actual body dimensions directly from the Mixamo skeleton
-  const yTop = pNeck.y - 0.015;
-  const yChest = pSpine2.y + 0.03;
-  const yWaist = (pHips.y + pSpine.y) * 0.52;
-  const yHips = pHips.y;
-  const yHem = Math.max(0.18, pLLeg.y - 0.14); // just below knees / mid-calf, boots still grounded & visible
-
-  const shoulderHalfW = Math.max(0.21, Math.abs(pLShldr.x - pRShldr.x) * 0.5 + 0.055);
-  const chestHalfW = shoulderHalfW * 0.88;
-  const waistHalfW = shoulderHalfW * 0.72;
-  const hipHalfW = shoulderHalfW * 0.82;
-  const hemHalfW = shoulderHalfW * 1.18;
-
-  // Build lofted coat geometry in model space (+Z front, -Z back, +Y up)
-  function createCoatLayerGeo(heightTop, heightBot, radScale, segR, segY, openFront = false) {
-    const geo = new THREE.BufferGeometry();
-    const positions = [];
-    const uvs = [];
-    const indices = [];
-    const skinIndices = [];
-    const skinWeights = [];
-
-    const phiSpan = openFront ? Math.PI * 1.72 : Math.PI * 2;
-    const phiOffset = openFront ? Math.PI * 0.14 : 0; // slit centered at front (+Z)
-
-    for (let iy = 0; iy <= segY; iy++) {
-      const v = iy / segY; // 0 top -> 1 bottom
-      const y = THREE.MathUtils.lerp(heightTop, heightBot, v);
-
-      // Smoothly interpolate fitted anatomical profile from neck -> chest -> waist -> hips -> hem
-      let rx;
-      let rz;
-      let zShift = 0;
-      if (y >= yChest) {
-        const t = THREE.MathUtils.clamp((y - yChest) / Math.max(0.01, yTop - yChest), 0, 1);
-        rx = THREE.MathUtils.lerp(chestHalfW, 0.145, t);
-        rz = THREE.MathUtils.lerp(0.155, 0.12, t);
-      } else if (y >= yWaist) {
-        const t = THREE.MathUtils.clamp((y - yWaist) / Math.max(0.01, yChest - yWaist), 0, 1);
-        rx = THREE.MathUtils.lerp(waistHalfW, chestHalfW, t);
-        rz = THREE.MathUtils.lerp(0.135, 0.155, t);
-      } else if (y >= yHips) {
-        const t = THREE.MathUtils.clamp((y - yHips) / Math.max(0.01, yWaist - yHips), 0, 1);
-        rx = THREE.MathUtils.lerp(hipHalfW, waistHalfW, t);
-        rz = THREE.MathUtils.lerp(0.158, 0.135, t);
-      } else {
-        const t = THREE.MathUtils.clamp((yHips - y) / Math.max(0.01, yHips - yHem), 0, 1);
-        rx = THREE.MathUtils.lerp(hipHalfW, hemHalfW, Math.pow(t, 0.85));
-        rz = THREE.MathUtils.lerp(0.158, 0.23, Math.pow(t, 0.9));
-        zShift = -Math.pow(t, 1.35) * 0.035; // gentle drape backward
-      }
-
-      rx *= radScale;
-      rz *= radScale;
-
-      for (let ix = 0; ix <= segR; ix++) {
-        const u = ix / segR;
-        const theta = phiOffset + u * phiSpan; // 0 = +Z (front)
-        const sinT = Math.sin(theta);
-        const cosT = Math.cos(theta);
-
-        // Subtle natural cloth pleats increasing toward hem
-        const lowerT = THREE.MathUtils.clamp((yHips - y) / Math.max(0.01, yHips - yHem), 0, 1);
-        const fold = Math.sin(theta * 9.0) * 0.012 * (0.15 + lowerT * 0.85);
-        const px = sinT * (rx + fold);
-        const pz = cosT * (rz + fold) + zShift;
-
-        positions.push(px, y, pz);
-        uvs.push(u * 2.0, v * 2.0);
-
-        // Compute realistic skeletal skin weights so coat moves WITH the body & legs!
-        const w = [0, 0, 0, 0];
-        const idx = [iHips, iSpine, iSpine2, iLUpLeg];
-
-        if (y >= yChest - 0.02) {
-          // Upper chest/shoulders follow Spine2 & Spine1 smoothly
-          const t = THREE.MathUtils.clamp((y - (yChest - 0.02)) / 0.14, 0, 1);
-          idx[0] = iSpine2; w[0] = 0.72 + t * 0.28;
-          idx[1] = iSpine1; w[1] = (1 - t) * 0.28;
-          idx[2] = iNeck;   w[2] = 0;
-          idx[3] = iHips;   w[3] = 0;
-        } else if (y >= yWaist) {
-          // Torso blends Spine1 <-> Spine <-> Hips
-          const t = THREE.MathUtils.clamp((y - yWaist) / Math.max(0.01, yChest - 0.02 - yWaist), 0, 1);
-          idx[0] = iSpine2; w[0] = t * 0.55;
-          idx[1] = iSpine1; w[1] = 0.45;
-          idx[2] = iHips;   w[2] = (1 - t) * 0.55;
-          idx[3] = iSpine;  w[3] = 0;
-        } else if (y >= yHips - 0.08) {
-          // Waist/hips blend tightly to hips with subtle leg pull
-          const leftBias = THREE.MathUtils.clamp(px / 0.12, -1, 1);
-          const legShare = 0.22;
-          idx[0] = iHips;   w[0] = 1.0 - legShare;
-          idx[1] = leftBias >= 0 ? iLUpLeg : iRUpLeg; w[1] = legShare * Math.abs(leftBias);
-          idx[2] = iLUpLeg; w[2] = legShare * (1 - Math.abs(leftBias)) * 0.5;
-          idx[3] = iRUpLeg; w[3] = legShare * (1 - Math.abs(leftBias)) * 0.5;
-        } else {
-          // Lower duster skirt deforms directly with left/right thighs & calves!
-          const sideT = THREE.MathUtils.clamp((px / Math.max(0.1, rx)) * 1.4, -1, 1);
-          const wLeft = sideT * 0.5 + 0.5;
-          const wRight = 1.0 - wLeft;
-          const kneeBlend = THREE.MathUtils.clamp((yHips - 0.08 - y) / Math.max(0.01, yHips - 0.08 - yHem), 0, 1) * 0.45;
-          const hipKeep = (1 - lowerT) * 0.3;
-          const legTotal = 1.0 - hipKeep;
-
-          idx[0] = iLUpLeg; w[0] = legTotal * wLeft * (1 - kneeBlend);
-          idx[1] = iRUpLeg; w[1] = legTotal * wRight * (1 - kneeBlend);
-          idx[2] = iLLeg;   w[2] = legTotal * wLeft * kneeBlend;
-          idx[3] = iRLeg;   w[3] = legTotal * wRight * kneeBlend;
-          // Blend remaining hipKeep evenly into upper legs so sum == 1
-          w[0] += hipKeep * wLeft;
-          w[1] += hipKeep * wRight;
-        }
-
-        // Normalize weights strictly to 1.0
-        const wSum = w[0] + w[1] + w[2] + w[3] || 1;
-        skinIndices.push(idx[0], idx[1], idx[2], idx[3]);
-        skinWeights.push(w[0] / wSum, w[1] / wSum, w[2] / wSum, w[3] / wSum);
-      }
-    }
-
-    const row = segR + 1;
-    for (let iy = 0; iy < segY; iy++) {
-      for (let ix = 0; ix < segR; ix++) {
-        const a = iy * row + ix;
-        const b = a + 1;
-        const c = a + row;
-        const d = c + 1;
-        indices.push(a, c, b);
-        indices.push(b, c, d);
-      }
-    }
-
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
-    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  // Transform geometry from model space into baseSkinned's exact bind space
-  const modelToSkinned = new THREE.Matrix4()
-    .copy(baseSkinned.matrixWorld)
-    .invert()
-    .multiply(model.matrixWorld);
-
-  const attachSkinned = (geo, mat, name) => {
-    geo.applyMatrix4(modelToSkinned);
-    const mesh = new THREE.SkinnedMesh(geo, mat);
-    mesh.name = name;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    mesh.position.copy(baseSkinned.position);
-    mesh.quaternion.copy(baseSkinned.quaternion);
-    mesh.scale.copy(baseSkinned.scale);
-    baseSkinned.parent.add(mesh);
-    mesh.bind(skeleton, baseSkinned.bindMatrix);
-    return mesh;
-  };
-
-  // 1. Fitted full-body dark forest-green duster coat (slight front slit for realistic stride)
-  const coatGeo = createCoatLayerGeo(yTop, yHem, 1.03, 36, 18, false);
-  attachSkinned(coatGeo, greenClothMat, 'SkinnedDusterCoat');
-
-  // 2. Fitted weathered brown leather shoulder mantle / yoke hugging upper torso
-  const mantleGeo = createCoatLayerGeo(yTop + 0.015, yChest - 0.14, 1.09, 32, 6, false);
-  attachSkinned(mantleGeo, brownLeatherMat, 'SkinnedLeatherMantle');
-
-  // 3. Fitted brown leather waist belt seamlessly hugging the coat waist
-  const beltGeo = createCoatLayerGeo(yWaist + 0.045, yWaist - 0.035, 1.08, 32, 2, false);
-  attachSkinned(beltGeo, brownLeatherMat, 'SkinnedWaistBelt');
-}
-
-// Sleek, close-fitting dark green cowl + brown face mask (NOT a giant balloon!)
-function createCompactHoodAndMask(greenClothMat, brownLeatherMat) {
-  const group = new THREE.Group();
-  group.name = 'CompactHoodMask';
-
-  // Snug dark green cowl wrapping closely around back, sides & neck of the head
-  const cowlGeo = new THREE.SphereGeometry(0.125, 22, 16);
-  cowlGeo.scale(0.95, 1.12, 1.05);
-  const cp = cowlGeo.attributes.position;
-  for (let i = 0; i < cp.count; i++) {
-    let x = cp.getX(i);
-    let y = cp.getY(i);
-    let z = cp.getZ(i);
-    // Subtle soft hood drape at back of neck (compact so it sits cleanly under the hat brim)
-    if (z < -0.02 && y < 0.04) {
-      z -= THREE.MathUtils.clamp((-z - 0.02) / 0.1, 0, 1) * 0.055;
-    }
-    cp.setXYZ(i, x, y, z);
-  }
-  cowlGeo.computeVertexNormals();
-  const cowl = new THREE.Mesh(cowlGeo, greenClothMat);
-  cowl.castShadow = true;
-  cowl.receiveShadow = true;
-  group.add(cowl);
-
-  // Fitted brown cloth/leather face bandana mask covering lower face & chin
-  const maskGeo = new THREE.CylinderGeometry(0.118, 0.124, 0.11, 20, 1, false);
-  maskGeo.scale(0.96, 1.0, 1.04);
-  const mask = new THREE.Mesh(maskGeo, brownLeatherMat);
-  mask.position.set(0, -0.055, 0.015);
-  mask.castShadow = true;
-  group.add(mask);
-
-  // Subtle folded neck scarf connecting mask neatly down into the coat collar
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.026, 8, 20), brownLeatherMat);
-  scarf.rotation.x = Math.PI / 2;
-  scarf.position.set(0, -0.105, 0.0);
-  group.add(scarf);
-
-  return group;
-}
-
-// Sculpted fitted wide-brimmed BROWN frontier hat resting naturally on top of the compact cowl
-function createBrownHat(hatMat, bandMat, brassMat) {
+// Sculpted wide-brimmed Western cowboy hat in warm light/medium brown
+function createCowboyHat(hatMat, bandMat, brassMat) {
   const hatGroup = new THREE.Group();
-  hatGroup.name = 'BrownCowboyHat';
+  hatGroup.name = 'CowboyHat';
 
   const brimGeo = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.095, 0.004),
       new THREE.Vector2(0.145, 0.005),
       new THREE.Vector2(0.215, 0.0),
-      new THREE.Vector2(0.258, 0.006),
-      new THREE.Vector2(0.266, 0.012),
+      new THREE.Vector2(0.26, 0.006),
+      new THREE.Vector2(0.268, 0.012),
       new THREE.Vector2(0.252, 0.016),
       new THREE.Vector2(0.105, 0.014),
     ],
@@ -317,7 +56,7 @@ function createBrownHat(hatMat, bandMat, brassMat) {
     const r = Math.hypot(x, z);
     const edge = THREE.MathUtils.clamp((r - 0.1) / 0.16, 0, 1);
     const angle = Math.atan2(x, z);
-    const sideCurl = Math.pow(Math.abs(Math.sin(angle)), 1.75) * 0.056 * Math.pow(edge, 1.45);
+    const sideCurl = Math.pow(Math.abs(Math.sin(angle)), 1.75) * 0.058 * Math.pow(edge, 1.45);
     const frontDip = Math.pow(Math.abs(Math.cos(angle)), 2.2) * 0.02 * Math.pow(edge, 1.6);
     bp.setXYZ(i, x * 0.96, y + sideCurl - frontDip, z * 1.12);
   }
@@ -327,11 +66,11 @@ function createBrownHat(hatMat, bandMat, brassMat) {
   brim.receiveShadow = true;
   hatGroup.add(brim);
 
-  // Classic pinched cattleman crown scaled realistically to head
+  // Classic pinched cattleman crown
   const crownGeo = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.112, 0.004),
-      new THREE.Vector2(0.11, 0.04),
+      new THREE.Vector2(0.11, 0.042),
       new THREE.Vector2(0.102, 0.095),
       new THREE.Vector2(0.092, 0.132),
       new THREE.Vector2(0.072, 0.152),
@@ -367,7 +106,7 @@ function createBrownHat(hatMat, bandMat, brassMat) {
   band.position.y = 0.022;
   hatGroup.add(band);
 
-  const concho = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.005, 14), brassMat);
+  const concho = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.005, 14), brassMat);
   concho.position.set(0.104, 0.024, 0.028);
   concho.rotation.z = Math.PI / 2;
   concho.rotation.y = -0.25;
@@ -376,39 +115,168 @@ function createBrownHat(hatMat, bandMat, brassMat) {
   return hatGroup;
 }
 
+// Detailed Henry-style lever-action rifle slung across back
+function createHenryRifle(woodMat, brassMat, steelMat, leatherMat) {
+  const rifle = new THREE.Group();
+  rifle.name = 'HenryRifle';
+
+  const stockShape = new THREE.Shape();
+  stockShape.moveTo(0, 0);
+  stockShape.lineTo(0.038, 0);
+  stockShape.lineTo(0.052, -0.31);
+  stockShape.lineTo(-0.026, -0.32);
+  stockShape.lineTo(-0.008, -0.08);
+  stockShape.closePath();
+  const stockGeo = new THREE.ExtrudeGeometry(stockShape, {
+    depth: 0.03,
+    bevelEnabled: true,
+    bevelThickness: 0.006,
+    bevelSize: 0.005,
+    bevelSegments: 2,
+  });
+  stockGeo.translate(-0.015, 0, -0.015);
+  const stock = new THREE.Mesh(stockGeo, woodMat);
+  stock.rotation.y = Math.PI / 2;
+  stock.position.set(0, -0.17, 0);
+  stock.castShadow = true;
+  rifle.add(stock);
+
+  const buttPlate = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.012, 0.084), brassMat);
+  buttPlate.position.set(0, -0.49, 0.012);
+  rifle.add(buttPlate);
+
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.16, 0.054), brassMat);
+  receiver.position.set(0, -0.1, 0);
+  receiver.castShadow = true;
+  rifle.add(receiver);
+
+  const lever = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0045, 6, 12), brassMat);
+  lever.scale.set(0.55, 1.5, 1.0);
+  lever.rotation.y = Math.PI / 2;
+  lever.position.set(0, -0.19, -0.038);
+  rifle.add(lever);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.72, 8), steelMat);
+  barrel.position.set(0, 0.34, 0.008);
+  barrel.castShadow = true;
+  rifle.add(barrel);
+
+  const magTube = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.66, 8), brassMat);
+  magTube.position.set(0, 0.31, -0.012);
+  rifle.add(magTube);
+
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.022, 10), brassMat);
+  band.position.set(0, 0.52, -0.002);
+  rifle.add(band);
+
+  const slingCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.018, -0.42, 0.028),
+    new THREE.Vector3(0.032, -0.08, 0.052),
+    new THREE.Vector3(0.018, 0.38, 0.028),
+  ]);
+  const sling = new THREE.Mesh(new THREE.TubeGeometry(slingCurve, 16, 0.008, 6, false), leatherMat);
+  rifle.add(sling);
+
+  return rifle;
+}
+
+// Compact leather neck scarf / bandana sitting cleanly on Neck bone
+function createNeckBandana(scarfMat) {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.022, 8, 20), scarfMat);
+  ring.rotation.x = Math.PI / 2;
+  ring.castShadow = true;
+  g.add(ring);
+
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.11, 5), scarfMat);
+  tail.scale.set(1.0, 1.0, 0.4);
+  tail.rotation.x = Math.PI - 0.18;
+  tail.position.set(0, -0.055, 0.095);
+  g.add(tail);
+  return g;
+}
+
+// Western leather gun belt + holster + revolver mounted cleanly to Hips bone
+function createGunBeltRig(beltMat, brassMat, woodMat, steelMat) {
+  const g = new THREE.Group();
+  g.name = 'WesternGunBelt';
+
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.178, 0.184, 0.06, 26), beltMat);
+  belt.scale.set(1.08, 1.0, 0.78);
+  belt.castShadow = true;
+  g.add(belt);
+
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.06, 0.022), brassMat);
+  buckle.position.set(0, 0, 0.145);
+  g.add(buckle);
+
+  // Brass .44 cartridge loops around the belt
+  const cartGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.03, 6);
+  for (let i = 0; i < 12; i++) {
+    const a = 0.5 + (i / 11) * (Math.PI * 1.6);
+    if (Math.abs(Math.sin(a)) < 0.25 && Math.cos(a) > 0) continue;
+    const cart = new THREE.Mesh(cartGeo, brassMat);
+    cart.position.set(Math.sin(a) * 0.194, 0.005, Math.cos(a) * 0.144);
+    g.add(cart);
+  }
+
+  // Side holster + revolver grip
+  const holsterGroup = new THREE.Group();
+  holsterGroup.position.set(-0.21, -0.075, 0.01);
+  holsterGroup.rotation.z = 0.16;
+  const holster = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.17, 0.095), beltMat);
+  holster.castShadow = true;
+  holsterGroup.add(holster);
+
+  const revCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.036, 10), steelMat);
+  revCyl.rotation.x = Math.PI / 2;
+  revCyl.position.set(0, 0.085, -0.006);
+  holsterGroup.add(revCyl);
+
+  const revGrip = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.078, 0.038), woodMat);
+  revGrip.position.set(0, 0.125, -0.028);
+  revGrip.rotation.x = -0.4;
+  holsterGroup.add(revGrip);
+
+  g.add(holsterGroup);
+  return g;
+}
+
 export function createOldShatterhandCharacter() {
   const root = new THREE.Group();
-  root.name = 'RiggedCharacter';
+  root.name = 'CowboyRobot';
 
-  // PBR materials — rich dark forest green & weathered brown
-  const greenCloakMat = makePBRMaterial(createCanvasFabricPBR('#1f3d28', 711, 2, 2), {
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    side: THREE.DoubleSide,
+  // Warm light-brown / saddle-brown cowboy PBR materials
+  const lightBrownHatMat = makePBRMaterial(createLeatherPBR('#a97d52', 620), {
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    metalness: 0.04,
   });
-  const brownLeatherMat = makePBRMaterial(createLeatherPBR('#4a2f1a', 612), {
-    normalScale: new THREE.Vector2(0.9, 0.9),
-    side: THREE.DoubleSide,
+  const mediumBrownLeatherMat = makePBRMaterial(createLeatherPBR('#6c4627', 621), {
+    normalScale: new THREE.Vector2(0.85, 0.85),
     metalness: 0.06,
   });
-  const brownHatMat = makePBRMaterial(createLeatherPBR('#5e381e', 613), {
-    normalScale: new THREE.Vector2(0.75, 0.75),
-    metalness: 0.03,
+  const scarfMat = makePBRMaterial(createLeatherPBR('#8f5d38', 622), {
+    normalScale: new THREE.Vector2(0.65, 0.65),
   });
-  const darkBandMat = makePBRMaterial(createLeatherPBR('#29170b', 614), {
-    normalScale: new THREE.Vector2(0.7, 0.7),
-    metalness: 0.05,
-  });
-  const brassMat = makePBRMaterial(createMetalPBR('#b88b3f', 915, 0.25, 0.45), {
-    metalness: 0.9,
+  const brassMat = makePBRMaterial(createMetalPBR('#d4a44a', 915, 0.2, 0.38), {
+    metalness: 0.92,
     normalScale: new THREE.Vector2(0.35, 0.35),
+  });
+  const steelMat = makePBRMaterial(createMetalPBR('#5a544e', 916, 0.28, 0.48), {
+    metalness: 0.86,
+    normalScale: new THREE.Vector2(0.4, 0.4),
+  });
+  const woodStockMat = makePBRMaterial(createWoodPlankPBR('#7a4826', 925, true, 1, 1), {
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    metalness: 0.04,
   });
 
   // Subtle grounded contact shadow blob
-  const shadowGeo = new THREE.CircleGeometry(0.45, 24);
+  const shadowGeo = new THREE.CircleGeometry(0.42, 24);
   const shadowMat = new THREE.MeshBasicMaterial({
     color: 0x2c1b0c,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.3,
     depthWrite: false,
   });
   const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
@@ -440,7 +308,7 @@ export function createOldShatterhandCharacter() {
       if (found) return;
       const n = (node.name || '').toLowerCase();
       for (let i = 0; i < candidates.length; i++) {
-        if (n.includes(candidates[i])) {
+        if (n.includes(candidates[i]) && !n.includes('end')) {
           found = node;
           break;
         }
@@ -451,17 +319,12 @@ export function createOldShatterhandCharacter() {
 
   function applyLoadedModel(gltf) {
     model = gltf.scene;
-    model.name = 'SoldierSkinnedMesh';
+    model.name = 'CowboyRobotSkinnedMesh';
     model.rotation.y = Math.PI;
     model.scale.setScalar(1.02);
 
-    let baseSkinned = null;
-
-    // Retint character materials into earthy dark green & brown tones so it blends seamlessly with the duster coat
+    // Retint the ENTIRE robot into warm LIGHT BROWN (buckskin / desert tan)
     model.traverse((node) => {
-      if (node.isSkinnedMesh && !baseSkinned && node.skeleton) {
-        baseSkinned = node;
-      }
       if (node.isMesh || node.isSkinnedMesh) {
         node.castShadow = true;
         node.receiveShadow = true;
@@ -469,15 +332,20 @@ export function createOldShatterhandCharacter() {
         if (node.material) {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           mats.forEach((m) => {
-            m.envMapIntensity = 0.72;
+            m.envMapIntensity = 0.85;
             const mName = (m.name || '').toLowerCase();
             if (m.color) {
               if (mName.includes('visor')) {
-                m.color.setHex(0x2d1f14);
+                // Warm dark bronze/brown visor glass
+                m.color.setHex(0x6e4726);
               } else {
-                // Deep dark forest green / brown tones so arms, gloves & boots match the coat seamlessly
-                m.color.setHex(0x3b4932);
+                // Uniform light brown / buckskin tan across the whole cowboy robot
+                m.color.setHex(0xc89b6e);
               }
+            }
+            if (m.map && !mName.includes('visor')) {
+              // Brighten albedo tint slightly so light brown reads clearly under golden-hour sun
+              m.color.setRGB(1.45, 1.12, 0.78);
             }
             m.needsUpdate = true;
           });
@@ -494,23 +362,38 @@ export function createOldShatterhandCharacter() {
     }
     model.updateMatrixWorld(true);
 
-    // Bind the fitted full-body duster coat, shoulder mantle & belt directly to the real Mixamo skeleton!
-    if (baseSkinned) {
-      buildSkinnedDusterCoat(model, baseSkinned, greenCloakMat, brownLeatherMat);
+    // 1. Light-brown Western cowboy hat on Head bone
+    const headBone = findBone(model, ['head']);
+    if (headBone) {
+      const hat = createCowboyHat(lightBrownHatMat, mediumBrownLeatherMat, brassMat);
+      alignAttachmentToRootSpace(hat, headBone, new THREE.Vector3(0, 0.145, 0.01));
+      hat.rotation.x -= 0.05;
+      headBone.add(hat);
     }
 
-    // Attach compact close-fitting cowl/mask + natural brown cowboy hat to the real Head bone
-    const headRaw = findBone(model, ['headtop_end', 'head']);
-    if (headRaw) {
-      const headBone = headRaw.name.toLowerCase().includes('end') && headRaw.parent ? headRaw.parent : headRaw;
-      const cowlMask = createCompactHoodAndMask(greenCloakMat, brownLeatherMat);
-      alignAttachmentToRootSpace(cowlMask, headBone, new THREE.Vector3(0, 0.085, 0.0));
-      headBone.add(cowlMask);
+    // 2. Classic bandana scarf on Neck bone
+    const neckBone = findBone(model, ['neck']);
+    if (neckBone) {
+      const bandana = createNeckBandana(scarfMat);
+      alignAttachmentToRootSpace(bandana, neckBone, new THREE.Vector3(0, 0.01, 0.0));
+      neckBone.add(bandana);
+    }
 
-      const brownHat = createBrownHat(brownHatMat, darkBandMat, brassMat);
-      alignAttachmentToRootSpace(brownHat, headBone, new THREE.Vector3(0, 0.165, 0.0));
-      brownHat.rotation.x -= 0.05;
-      headBone.add(brownHat);
+    // 3. Henry lever-action rifle slung across back on Spine2 bone
+    const spineBone = findBone(model, ['spine2', 'spine1', 'spine']);
+    if (spineBone) {
+      const rifle = createHenryRifle(woodStockMat, brassMat, steelMat, mediumBrownLeatherMat);
+      alignAttachmentToRootSpace(rifle, spineBone, new THREE.Vector3(0.03, 0.06, -0.17));
+      rifle.rotation.z = -0.62;
+      spineBone.add(rifle);
+    }
+
+    // 4. Leather gun belt with .44 brass cartridges & revolver holster on Hips bone
+    const hipsBone = findBone(model, ['hips']);
+    if (hipsBone) {
+      const beltRig = createGunBeltRig(mediumBrownLeatherMat, brassMat, woodStockMat, steelMat);
+      alignAttachmentToRootSpace(beltRig, hipsBone, new THREE.Vector3(0, 0.02, 0.0));
+      hipsBone.add(beltRig);
     }
 
     mixer = new THREE.AnimationMixer(model);
@@ -611,7 +494,7 @@ export function createOldShatterhandCharacter() {
       const s = clamp(1 - heightAboveGround * 0.25, 0.45, 1);
       contactShadow.scale.set(s, s, 1);
       contactShadow.position.y = -heightAboveGround + 0.015;
-      shadowMat.opacity = 0.32 * s;
+      shadowMat.opacity = 0.3 * s;
     },
   };
 }
