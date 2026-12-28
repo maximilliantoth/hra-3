@@ -1,75 +1,172 @@
 import * as THREE from 'three';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=25';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=26';
 
-function makeCoatTexture(baseHex, bellyHex, seed = 1) {
+// Deterministic PRNG
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Generate a complete PBR horse coat texture set (albedo + normal + roughness)
+function createHorseCoatPBR(baseHex, accentHex, seed = 1) {
   const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
+  const colorCanvas = document.createElement('canvas');
+  const heightCanvas = document.createElement('canvas');
+  const roughCanvas = document.createElement('canvas');
+  colorCanvas.width = heightCanvas.width = roughCanvas.width = size;
+  colorCanvas.height = heightCanvas.height = roughCanvas.height = size;
+
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
 
   const base = new THREE.Color(baseHex);
-  const belly = new THREE.Color(bellyHex);
+  const accent = new THREE.Color(accentHex);
 
-  const grad = ctx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, '#' + base.getHexString());
-  grad.addColorStop(0.65, '#' + base.clone().lerp(belly, 0.25).getHexString());
-  grad.addColorStop(1, '#' + belly.getHexString());
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  const grad = cCtx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0, '#' + base.clone().multiplyScalar(1.08).getHexString());
+  grad.addColorStop(0.55, '#' + base.getHexString());
+  grad.addColorStop(1, '#' + accent.getHexString());
+  cCtx.fillStyle = grad;
+  cCtx.fillRect(0, 0, size, size);
 
-  // Fine glossy coat hair strokes
-  let s = seed * 1664525 + 1013904223;
-  const rand = () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  // Healthy horse coat has soft satin sheen (~0.45–0.65 roughness)
+  rCtx.fillStyle = '#8c8c8c';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Organic muscle dappling
+  for (let i = 0; i < 48; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 10 + rand() * 26;
+    const bright = rand() > 0.45;
+    const cg = cCtx.createRadialGradient(x, y, 0, x, y, r);
+    cg.addColorStop(0, bright ? 'rgba(255,245,225,0.08)' : 'rgba(12,6,3,0.1)');
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = cg;
+    cCtx.fillRect(x - r, y - r, r * 2, r * 2);
+
+    const rg = rCtx.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, bright ? 'rgba(108,108,108,0.45)' : 'rgba(175,175,175,0.4)');
+    rg.addColorStop(1, 'rgba(140,140,140,0)');
+    rCtx.fillStyle = rg;
+    rCtx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Fine directional coat hair strands (albedo + bump + roughness)
+  for (let i = 0; i < 4200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 4 + rand() * 10;
+    const dx = (rand() - 0.5) * 2.2;
+    const bright = rand() > 0.48;
+    cCtx.strokeStyle = bright ? 'rgba(255,240,215,0.085)' : 'rgba(10,5,2,0.11)';
+    cCtx.lineWidth = 0.8 + rand() * 0.7;
+    cCtx.beginPath();
+    cCtx.moveTo(x, y);
+    cCtx.lineTo(x + dx, y + len);
+    cCtx.stroke();
+
+    hCtx.strokeStyle = bright ? 'rgba(200,200,200,0.38)' : 'rgba(62,62,62,0.38)';
+    hCtx.lineWidth = 0.9;
+    hCtx.beginPath();
+    hCtx.moveTo(x, y);
+    hCtx.lineTo(x + dx, y + len);
+    hCtx.stroke();
+
+    rCtx.strokeStyle = bright ? 'rgba(102,102,102,0.35)' : 'rgba(182,182,182,0.35)';
+    rCtx.lineWidth = 0.9;
+    rCtx.beginPath();
+    rCtx.moveTo(x, y);
+    rCtx.lineTo(x + dx, y + len);
+    rCtx.stroke();
+  }
+
+  // Convert height canvas -> tangent-space normal map (Sobel)
+  const src = hCtx.getImageData(0, 0, size, size).data;
+  const nCanvas = document.createElement('canvas');
+  nCanvas.width = nCanvas.height = size;
+  const nCtx = nCanvas.getContext('2d');
+  const nImg = nCtx.createImageData(size, size);
+  const dst = nImg.data;
+  const sample = (x, y) => {
+    const sx = ((x % size) + size) % size;
+    const sy = ((y % size) + size) % size;
+    return src[(sy * size + sx) * 4] / 255;
+  };
+  const strength = 2.4;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dX = (sample(x + 1, y) - sample(x - 1, y)) * strength;
+      const dY = (sample(x, y + 1) - sample(x, y - 1)) * strength;
+      let nx = -dX;
+      let ny = -dY;
+      let nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const idx = (y * size + x) * 4;
+      dst[idx] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round(((nz / len) * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  nCtx.putImageData(nImg, 0, 0);
+
+  const finalize = (canvas, isColor) => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
   };
 
-  for (let i = 0; i < 2600; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 4 + rand() * 9;
-    const bright = rand() > 0.45;
-    ctx.strokeStyle = bright ? 'rgba(255,245,225,0.06)' : 'rgba(18,10,5,0.09)';
-    ctx.lineWidth = 0.8 + rand() * 0.7;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + (rand() - 0.5) * 1.5, y + len);
-    ctx.stroke();
-  }
+  return {
+    map: finalize(colorCanvas, true),
+    normalMap: finalize(nCanvas, false),
+    roughnessMap: finalize(roughCanvas, false),
+  };
+}
 
-  // Subtle dappled muscle sheen spots
-  for (let i = 0; i < 28; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 10 + rand() * 24;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, rand() > 0.5 ? 'rgba(255,240,215,0.06)' : 'rgba(15,8,4,0.07)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+// Generate smooth side/top projected UVs when a GLB lacks UV coordinates
+function ensureGeometryUVs(geometry) {
+  if (geometry.attributes.uv) return;
+  const pos = geometry.attributes.position;
+  if (!pos) return;
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  const size = new THREE.Vector3();
+  bb.getSize(size);
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const y = (pos.getY(i) - bb.min.y) / (size.y || 1);
+    const z = (pos.getZ(i) - bb.min.z) / (size.z || 1);
+    uvs[i * 2] = z;
+    uvs[i * 2 + 1] = y;
   }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  return tex;
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 }
 
 export const HORSE_PRESETS = [
   {
     id: 'bay',
     name: 'Hnedák',
-    coatHex: '#6b381e',
-    bellyHex: '#4f2713',
-    pointsHex: '#221712',
-    maneHex: '#1b1410',
-    saddleHex: '#4c2b16',
+    coatHex: '#733b1e',
+    accentHex: '#3b1e0f',
+    sheenHex: '#c88354',
+    saddleHex: '#4b2a16',
     blanketHex: '#8d2f23',
-    hasBlaze: false,
-    hasSocks: false,
     topSpeed: 14.5,
     jumpPower: 8.6,
     scale: 1.0,
@@ -78,14 +175,11 @@ export const HORSE_PRESETS = [
   {
     id: 'palomino',
     name: 'Plavák',
-    coatHex: '#c89b56',
-    bellyHex: '#b38543',
-    pointsHex: '#8f6732',
-    maneHex: '#eadbb8',
-    saddleHex: '#6a3f1f',
+    coatHex: '#d1a45c',
+    accentHex: '#9c7238',
+    sheenHex: '#f5dfc0',
+    saddleHex: '#693d1f',
     blanketHex: '#2f6b6c',
-    hasBlaze: true,
-    hasSocks: false,
     topSpeed: 15.2,
     jumpPower: 8.9,
     scale: 0.98,
@@ -94,14 +188,11 @@ export const HORSE_PRESETS = [
   {
     id: 'black',
     name: 'Vraník',
-    coatHex: '#201c1a',
-    bellyHex: '#161311',
-    pointsHex: '#141110',
-    maneHex: '#110f0e',
+    coatHex: '#231f1d',
+    accentHex: '#12100f',
+    sheenHex: '#59514a',
     saddleHex: '#592919',
     blanketHex: '#c7953e',
-    hasBlaze: true,
-    hasSocks: true,
     topSpeed: 16.0,
     jumpPower: 9.2,
     scale: 1.04,
@@ -109,56 +200,104 @@ export const HORSE_PRESETS = [
   },
 ];
 
-function makeLeg(upperMat, lowerMat, hoofMat, sockMat, hasSocks, isBack) {
-  const upperPivot = new THREE.Group();
+// Shared Horse.glb loader so all 3 horses share one download
+const HORSE_MODEL_URLS = [
+  'https://threejs.org/examples/models/gltf/Horse.glb',
+  'https://cdn.jsdelivr.net/gh/mrdoob/three.js@0.170.0/examples/models/gltf/Horse.glb',
+];
+let cachedHorsePromise = null;
 
-  const upperLen = isBack ? 0.54 : 0.5;
-  const upperTopR = isBack ? 0.145 : 0.12;
-  const upperBotR = isBack ? 0.08 : 0.072;
-  const upperMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(upperTopR, upperBotR, upperLen, 10),
-    upperMat
+function loadHorseGLB() {
+  if (cachedHorsePromise) return cachedHorsePromise;
+  const loader = new GLTFLoader();
+  loader.setCrossOrigin('anonymous');
+
+  cachedHorsePromise = new Promise((resolve, reject) => {
+    function tryLoad(idx) {
+      if (idx >= HORSE_MODEL_URLS.length) {
+        reject(new Error('Failed to load Horse.glb'));
+        return;
+      }
+      loader.load(
+        HORSE_MODEL_URLS[idx],
+        (gltf) => resolve(gltf),
+        undefined,
+        () => tryLoad(idx + 1)
+      );
+    }
+    tryLoad(0);
+  });
+  return cachedHorsePromise;
+}
+
+// Fitted Western saddle perched cleanly on the Horse.glb back
+function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
+  const g = new THREE.Group();
+  g.name = 'WesternSaddle';
+
+  // Saddle blanket draped over back
+  const blanket = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.32, 0.68, 16, 1, true, -Math.PI * 0.44, Math.PI * 0.88),
+    blanketMat
   );
-  upperMesh.position.y = -upperLen * 0.5;
-  upperMesh.castShadow = true;
-  upperMesh.receiveShadow = true;
-  upperPivot.add(upperMesh);
+  blanket.rotation.x = Math.PI / 2;
+  blanket.rotation.z = Math.PI / 2;
+  blanket.position.set(0, -0.18, 0.0);
+  blanket.scale.set(1.06, 1.0, 1.0);
+  blanket.castShadow = true;
+  g.add(blanket);
 
-  // Subtle muscle joint sphere
-  const knee = new THREE.Mesh(
-    new THREE.SphereGeometry(upperBotR * 1.04, 8, 8),
-    isBack ? upperMat : lowerMat
-  );
-  knee.position.y = -upperLen;
-  upperPivot.add(knee);
+  // Side leather skirts + stirrup straps & metal irons hanging DOWN on both sides
+  [-1, 1].forEach((side) => {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.46), saddleMat);
+    skirt.position.set(side * 0.31, -0.1, 0.0);
+    skirt.rotation.z = side * 0.26;
+    skirt.castShadow = true;
+    g.add(skirt);
 
-  const lowerPivot = new THREE.Group();
-  lowerPivot.position.y = -upperLen;
-  upperPivot.add(lowerPivot);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.44, 0.055), saddleMat);
+    strap.position.set(side * 0.34, -0.34, 0.06);
+    strap.rotation.z = side * 0.08;
+    g.add(strap);
 
-  const lowerLen = isBack ? 0.48 : 0.44;
-  const cannonMat = hasSocks ? sockMat : lowerMat;
-  const lowerMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(upperBotR * 0.88, 0.055, lowerLen, 9),
-    cannonMat
-  );
-  lowerMesh.position.y = -lowerLen * 0.5;
-  lowerMesh.castShadow = true;
-  lowerMesh.receiveShadow = true;
-  lowerPivot.add(lowerMesh);
+    const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.014, 6, 10), metalMat);
+    stirrup.position.set(side * 0.36, -0.57, 0.06);
+    stirrup.rotation.y = Math.PI / 2;
+    stirrup.scale.set(0.8, 1.1, 1);
+    g.add(stirrup);
+  });
 
-  // Fetlock joint
-  const fetlock = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), cannonMat);
-  fetlock.position.y = -lowerLen + 0.02;
-  lowerPivot.add(fetlock);
+  // Cinch belt wrapping down around the belly
+  const cinch = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.022, 6, 18), saddleMat);
+  cinch.scale.set(0.95, 1.12, 1.0);
+  cinch.position.set(0, -0.3, 0.1);
+  g.add(cinch);
 
-  // Sculpted hoof
-  const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.076, 0.1, 10), hoofMat);
-  hoof.position.set(0, -lowerLen - 0.04, 0.015);
-  hoof.castShadow = true;
-  lowerPivot.add(hoof);
+  // Seat cushion, pommel + horn, cantle
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.44), saddleMat);
+  seat.position.set(0, 0.1, -0.01);
+  seat.castShadow = true;
+  g.add(seat);
 
-  return { upperPivot, lowerPivot };
+  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.14, 12), saddleMat);
+  pommel.position.set(0, 0.17, 0.18);
+  pommel.rotation.x = 0.24;
+  g.add(pommel);
+
+  const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.038, 0.11, 8), saddleMat);
+  horn.position.set(0, 0.27, 0.21);
+  g.add(horn);
+  const hornCap = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), saddleMat);
+  hornCap.scale.set(1.0, 0.55, 1.0);
+  hornCap.position.set(0, 0.325, 0.215);
+  g.add(hornCap);
+
+  const cantle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.065), saddleMat);
+  cantle.position.set(0, 0.19, -0.23);
+  cantle.rotation.x = -0.36;
+  g.add(cantle);
+
+  return g;
 }
 
 export function createHorse(preset, x, z, rotY = 0) {
@@ -168,40 +307,39 @@ export function createHorse(preset, x, z, rotY = 0) {
   root.rotation.y = rotY;
   root.scale.setScalar(preset.scale || 1.0);
 
-  // Materials
-  const coatTex = makeCoatTexture(preset.coatHex, preset.bellyHex, preset.seed);
-  const coatMat = new THREE.MeshStandardMaterial({
-    map: coatTex,
-    roughness: 0.62,
-    metalness: 0.04,
+  // Ground contact shadow
+  const shadowGeo = new THREE.CircleGeometry(1.0, 24);
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: 0x241609,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
   });
-  const pointsMat = new THREE.MeshStandardMaterial({
-    color: preset.pointsHex,
-    roughness: 0.68,
-    metalness: 0.04,
-  });
-  const maneMat = new THREE.MeshStandardMaterial({
-    color: preset.maneHex,
-    roughness: 0.88,
-    metalness: 0.02,
-  });
-  const hoofMat = new THREE.MeshStandardMaterial({
-    color: 0x241d18,
-    roughness: 0.42,
-    metalness: 0.1,
-  });
-  const sockMat = new THREE.MeshStandardMaterial({
-    color: 0xdfd5c5,
-    roughness: 0.78,
-  });
-  const blazeMat = new THREE.MeshStandardMaterial({
-    color: 0xebe3d5,
+  const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.scale.set(0.68, 1.42, 1);
+  shadow.position.y = 0.018;
+  root.add(shadow);
+
+  // Pivot for breathing, galloping pitch & jump motion
+  const modelPivot = new THREE.Group();
+  root.add(modelPivot);
+
+  // Realistic PBR Coat Material
+  const coatPBR = createHorseCoatPBR(preset.coatHex, preset.accentHex, preset.seed);
+  const coatMat = new THREE.MeshPhysicalMaterial({
+    map: coatPBR.map,
+    normalMap: coatPBR.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: coatPBR.roughnessMap,
     roughness: 0.72,
-  });
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0x100c09,
-    roughness: 0.12,
-    metalness: 0.25,
+    metalness: 0.04,
+    sheen: 0.55,
+    sheenRoughness: 0.52,
+    sheenColor: new THREE.Color(preset.sheenHex),
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.48,
+    vertexColors: false,
   });
 
   const saddlePBR = createLeatherPBR(preset.saddleHex, preset.seed + 17);
@@ -231,265 +369,20 @@ export function createHorse(preset, x, z, rotY = 0) {
     roughness: 1.0,
   });
 
-  // Ground contact shadow
-  const shadowGeo = new THREE.CircleGeometry(0.95, 24);
-  const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x241609,
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
-  });
-  const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(0.72, 1.35, 1);
-  shadow.position.y = 0.018;
-  root.add(shadow);
+  // Fitted saddle perched at natural back height (~1.42m)
+  const saddleGroup = buildWesternSaddle(saddleMat, blanketMat, metalMat);
+  saddleGroup.position.set(0, 1.4, -0.02);
+  modelPivot.add(saddleGroup);
 
-  // Body pivot (moves & pitches with breathing, trot, gallop, jump)
-  const bodyPivot = new THREE.Group();
-  bodyPivot.position.set(0, 1.24, 0);
-  root.add(bodyPivot);
-
-  // Sculpted torso: barrel + rounded chest + rounded hindquarters
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.31, 1.06, 16), coatMat);
-  barrel.rotation.x = Math.PI / 2;
-  barrel.scale.set(0.96, 1.0, 1.06);
-  barrel.castShadow = true;
-  barrel.receiveShadow = true;
-  bodyPivot.add(barrel);
-
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.33, 16, 14), coatMat);
-  chest.position.set(0, 0.03, 0.52);
-  chest.scale.set(0.95, 1.08, 1.02);
-  chest.castShadow = true;
-  chest.receiveShadow = true;
-  bodyPivot.add(chest);
-
-  const croup = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 14), coatMat);
-  croup.position.set(0, 0.05, -0.5);
-  croup.scale.set(0.96, 1.04, 1.06);
-  croup.castShadow = true;
-  croup.receiveShadow = true;
-  bodyPivot.add(croup);
-
-  // --- Western Saddle, Blanket & Stirrups ---
-  const saddleGroup = new THREE.Group();
-  saddleGroup.position.set(0, 0.14, 0.05);
-  bodyPivot.add(saddleGroup);
-
-  // Saddle blanket draped over back
-  const blanket = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.355, 0.355, 0.72, 16, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
-    blanketMat
-  );
-  blanket.rotation.x = Math.PI / 2;
-  blanket.rotation.z = Math.PI / 2;
-  blanket.position.set(0, -0.08, -0.02);
-  blanket.scale.set(1.06, 1.0, 1.02);
-  blanket.castShadow = true;
-  saddleGroup.add(blanket);
-
-  // Leather saddle skirts
-  [-1, 1].forEach((side) => {
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.32, 0.48), saddleMat);
-    skirt.position.set(side * 0.34, 0.02, -0.01);
-    skirt.rotation.z = side * 0.24;
-    skirt.castShadow = true;
-    saddleGroup.add(skirt);
-
-    // Stirrup leather strap + metal stirrup iron
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.48, 0.06), saddleMat);
-    strap.position.set(side * 0.37, -0.22, 0.08);
-    strap.rotation.z = side * 0.08;
-    saddleGroup.add(strap);
-
-    const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.016, 6, 10), metalMat);
-    stirrup.position.set(side * 0.39, -0.47, 0.08);
-    stirrup.rotation.y = Math.PI / 2;
-    stirrup.scale.set(0.8, 1.1, 1);
-    saddleGroup.add(stirrup);
-  });
-
-  // Cinch belt under belly
-  const cinch = new THREE.Mesh(new THREE.TorusGeometry(0.335, 0.026, 6, 20), saddleMat);
-  cinch.scale.set(0.96, 1.05, 1.0);
-  cinch.position.set(0, -0.14, 0.14);
-  saddleGroup.add(cinch);
-
-  // Saddle seat, front pommel + horn, rear cantle
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.46), saddleMat);
-  seat.position.set(0, 0.22, -0.02);
-  seat.castShadow = true;
-  saddleGroup.add(seat);
-
-  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 0.14, 12), saddleMat);
-  pommel.position.set(0, 0.29, 0.19);
-  pommel.rotation.x = 0.25;
-  saddleGroup.add(pommel);
-
-  const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.04, 0.11, 8), saddleMat);
-  horn.position.set(0, 0.39, 0.22);
-  saddleGroup.add(horn);
-  const hornCap = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), saddleMat);
-  hornCap.scale.set(1.0, 0.55, 1.0);
-  hornCap.position.set(0, 0.445, 0.225);
-  saddleGroup.add(hornCap);
-
-  const cantle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.07), saddleMat);
-  cantle.position.set(0, 0.31, -0.25);
-  cantle.rotation.x = -0.35;
-  saddleGroup.add(cantle);
-
-  // Anchor where the rider's hips sit when mounted
+  // Anchor where rider's hips sit directly on the saddle seat
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(0, 0.26, -0.01);
-  saddleGroup.add(seatAnchor);
+  seatAnchor.position.set(0, 1.54, -0.03);
+  modelPivot.add(seatAnchor);
 
-  // --- Neck, Mane & Head ---
-  const neckPivot = new THREE.Group();
-  neckPivot.position.set(0, 0.16, 0.62);
-  neckPivot.rotation.x = 0.58; // Proud arched neck
-  bodyPivot.add(neckPivot);
-
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.24, 0.78, 12), coatMat);
-  neck.position.set(0, 0.34, 0.02);
-  neck.scale.set(0.84, 1.0, 1.06);
-  neck.castShadow = true;
-  neck.receiveShadow = true;
-  neckPivot.add(neck);
-
-  // Flowing layered mane tufts along the back of the neck
-  for (let i = 0; i < 6; i++) {
-    const t = i / 5;
-    const tuft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.19, 0.16), maneMat);
-    tuft.position.set(0.02, 0.12 + t * 0.56, -0.17 + t * 0.04);
-    tuft.rotation.x = -0.12;
-    tuft.rotation.z = -0.18;
-    tuft.castShadow = true;
-    neckPivot.add(tuft);
-  }
-
-  // Head pivot
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.72, 0.04);
-  headPivot.rotation.x = -0.82; // Angle head forward naturally
-  neckPivot.add(headPivot);
-
-  // Cranium / jaw
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.3), coatMat);
-  skull.position.set(0, -0.02, 0.12);
-  skull.castShadow = true;
-  headPivot.add(skull);
-
-  // Forehead tuft (forelock)
-  const forelock = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 7), maneMat);
-  forelock.position.set(0, 0.11, 0.2);
-  forelock.rotation.x = 2.4;
-  headPivot.add(forelock);
-
-  // Elongated snout / muzzle
-  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.105, 0.34, 10), coatMat);
-  snout.rotation.x = Math.PI / 2;
-  snout.position.set(0, -0.03, 0.38);
-  snout.scale.set(0.95, 1.0, 1.02);
-  snout.castShadow = true;
-  headPivot.add(snout);
-
-  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.076, 10, 8), pointsMat);
-  muzzle.position.set(0, -0.03, 0.54);
-  muzzle.scale.set(0.98, 0.92, 0.95);
-  headPivot.add(muzzle);
-
-  // Optional white forehead blaze
-  if (preset.hasBlaze) {
-    const blaze = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.025, 0.38), blazeMat);
-    blaze.position.set(0, 0.078, 0.29);
-    blaze.rotation.x = 0.08;
-    headPivot.add(blaze);
-  }
-
-  // Expressive eyes
-  [-1, 1].forEach((side) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), eyeMat);
-    eye.position.set(side * 0.108, 0.03, 0.21);
-    headPivot.add(eye);
-  });
-
-  // Pointed horse ears (with pivot for twitch)
-  const ears = [];
-  [-1, 1].forEach((side) => {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 6), pointsMat);
-    ear.position.set(side * 0.075, 0.15, 0.03);
-    ear.rotation.z = side * -0.18;
-    ear.rotation.x = 0.15;
-    ear.castShadow = true;
-    headPivot.add(ear);
-    ears.push(ear);
-  });
-
-  // Leather bridle & bit rings
-  const noseBand = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.012, 6, 14), saddleMat);
-  noseBand.position.set(0, -0.03, 0.44);
-  headPivot.add(noseBand);
-
-  const browBand = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.01, 6, 14), saddleMat);
-  browBand.position.set(0, 0.04, 0.13);
-  headPivot.add(browBand);
-
-  [-1, 1].forEach((side) => {
-    const cheekStrap = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.022, 0.34), saddleMat);
-    cheekStrap.position.set(side * 0.102, 0.0, 0.29);
-    headPivot.add(cheekStrap);
-
-    const bitRing = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.006, 6, 10), metalMat);
-    bitRing.position.set(side * 0.085, -0.045, 0.48);
-    bitRing.rotation.y = Math.PI / 2;
-    headPivot.add(bitRing);
-  });
-
-  // Subtle draped reins from saddle horn side back toward bit (shown nicer when mounted)
-  const reinsGroup = new THREE.Group();
-  [-1, 1].forEach((side) => {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.09, 0.25, 0.72),
-      new THREE.Vector3(side * 0.22, 0.12, 0.42),
-      new THREE.Vector3(side * 0.12, 0.38, 0.22),
-    ]);
-    const rein = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.01, 5, false), saddleMat);
-    reinsGroup.add(rein);
-  });
-  bodyPivot.add(reinsGroup);
-
-  // --- Tail ---
-  const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 0.18, -0.78);
-  bodyPivot.add(tailPivot);
-
-  const tailTop = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.085, 0.42, 8), maneMat);
-  tailTop.position.set(0, -0.18, -0.08);
-  tailTop.rotation.x = -0.35;
-  tailTop.castShadow = true;
-  tailPivot.add(tailTop);
-
-  const tailBottom = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.65, 9), maneMat);
-  tailBottom.position.set(0, -0.58, -0.18);
-  tailBottom.rotation.x = Math.PI + 0.18;
-  tailBottom.castShadow = true;
-  tailPivot.add(tailBottom);
-
-  // --- 4 Articulated Legs ---
-  const fl = makeLeg(coatMat, pointsMat, hoofMat, sockMat, preset.hasSocks, false);
-  fl.upperPivot.position.set(-0.18, -0.18, 0.48);
-  const fr = makeLeg(coatMat, pointsMat, hoofMat, sockMat, preset.hasSocks, false);
-  fr.upperPivot.position.set(0.18, -0.18, 0.48);
-  const bl = makeLeg(coatMat, pointsMat, hoofMat, sockMat, preset.hasSocks, true);
-  bl.upperPivot.position.set(-0.19, -0.16, -0.48);
-  const br = makeLeg(coatMat, pointsMat, hoofMat, sockMat, preset.hasSocks, true);
-  br.upperPivot.position.set(0.19, -0.16, -0.48);
-  bodyPivot.add(fl.upperPivot, fr.upperPivot, bl.upperPivot, br.upperPivot);
-
-  // State
-  let gaitPhase = Math.random() * Math.PI * 2;
+  // Animation state
+  let mixer = null;
+  let runAction = null;
+  let loaded = false;
   let idleTime = Math.random() * 20;
   let hasLeftCorral = false;
   let facing = rotY;
@@ -497,10 +390,53 @@ export function createHorse(preset, x, z, rotY = 0) {
   let wanderPause = 1.5 + Math.random() * 3.0;
   let currentSpeed = 0;
 
-  function setPoseLeg(leg, upperX, lowerX) {
-    leg.upperPivot.rotation.x = upperX;
-    leg.lowerPivot.rotation.x = lowerX;
-  }
+  loadHorseGLB()
+    .then((gltf) => {
+      const cloned = gltf.scene.clone(true);
+
+      // Apply full PBR coat material + ensure clean UVs
+      cloned.traverse((node) => {
+        if (node.isMesh) {
+          ensureGeometryUVs(node.geometry);
+          node.material = coatMat;
+          node.castShadow = true;
+          node.receiveShadow = true;
+          node.frustumCulled = false;
+        }
+      });
+
+      // Normalize Horse.glb to realistic world size (~2.05m total head height, hooves at y=0)
+      cloned.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(cloned);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      const targetHeight = 2.05;
+      const normScale = size.y > 0.001 ? targetHeight / size.y : 0.011;
+      cloned.scale.setScalar(normScale);
+      cloned.position.set(
+        -center.x * normScale,
+        -box.min.y * normScale,
+        -center.z * normScale
+      );
+
+      modelPivot.add(cloned);
+
+      if (gltf.animations && gltf.animations.length > 0) {
+        mixer = new THREE.AnimationMixer(cloned);
+        runAction = mixer.clipAction(gltf.animations[0]);
+        runAction.play();
+        runAction.timeScale = 0;
+        mixer.update(0.01);
+      }
+
+      loaded = true;
+    })
+    .catch((err) => {
+      console.warn('Horse.glb failed to load:', err);
+    });
 
   function updateAnimation(dt, speedRatio, isGrounded, velY, elapsed) {
     idleTime += dt;
@@ -508,87 +444,35 @@ export function createHorse(preset, x, z, rotY = 0) {
     const clamp = THREE.MathUtils.clamp;
     const blend = Math.min(1, dt * 10);
 
-    // Subtle ear twitch
-    ears.forEach((ear, i) => {
-      const twitch = Math.sin(elapsed * 2.1 + preset.seed + i * 2.4);
-      ear.rotation.x = 0.15 + (twitch > 0.92 ? 0.25 : 0);
-    });
-
-    if (!isGrounded) {
-      // Athletic horse jump pose
-      const ascend = clamp(velY / 8.0, -1, 1);
-      bodyPivot.rotation.x = lerp(bodyPivot.rotation.x, -ascend * 0.28, blend);
-      bodyPivot.position.y = lerp(bodyPivot.position.y, 1.28, blend);
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.72, blend);
-      headPivot.rotation.x = lerp(headPivot.rotation.x, -0.78, blend);
-      tailPivot.rotation.x = lerp(tailPivot.rotation.x, 0.55, blend);
-
-      setPoseLeg(fl, -0.95, 1.15);
-      setPoseLeg(fr, -0.82, 1.05);
-      setPoseLeg(bl, 0.78, 0.35);
-      setPoseLeg(br, 0.88, 0.42);
-      return;
+    if (loaded && mixer && runAction) {
+      if (!isGrounded) {
+        runAction.timeScale = 0.45;
+      } else if (speedRatio < 0.05) {
+        runAction.timeScale = 0.0;
+      } else if (speedRatio < 0.52) {
+        runAction.timeScale = lerp(runAction.timeScale, 0.55 + speedRatio * 0.75, blend);
+      } else {
+        runAction.timeScale = lerp(runAction.timeScale, 1.0 + speedRatio * 0.85, blend);
+      }
+      mixer.update(dt);
     }
 
-    if (speedRatio < 0.05) {
+    if (!isGrounded) {
+      const ascend = clamp(velY / 8.0, -1, 1);
+      modelPivot.rotation.x = lerp(modelPivot.rotation.x, -ascend * 0.24, blend);
+      modelPivot.position.y = lerp(modelPivot.position.y, 0.04, blend);
+      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0, blend);
+    } else if (speedRatio < 0.05) {
       // Calm breathing idle
       const breath = Math.sin(idleTime * 1.9);
-      const graze = Math.sin(idleTime * 0.55) * 0.08;
-      bodyPivot.position.y = lerp(bodyPivot.position.y, 1.24 + breath * 0.015, blend);
-      bodyPivot.rotation.x = lerp(bodyPivot.rotation.x, 0, blend);
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.58 + graze, blend);
-      headPivot.rotation.x = lerp(headPivot.rotation.x, -0.82 - graze * 0.6, blend);
-      tailPivot.rotation.x = lerp(tailPivot.rotation.x, 0.08, blend);
-      tailPivot.rotation.z = Math.sin(idleTime * 1.6) * 0.16;
-
-      setPoseLeg(fl, lerp(fl.upperPivot.rotation.x, 0.03, blend), lerp(fl.lowerPivot.rotation.x, 0, blend));
-      setPoseLeg(fr, lerp(fr.upperPivot.rotation.x, -0.02, blend), lerp(fr.lowerPivot.rotation.x, 0, blend));
-      setPoseLeg(bl, lerp(bl.upperPivot.rotation.x, 0.02, blend), lerp(bl.lowerPivot.rotation.x, 0.08, blend));
-      setPoseLeg(br, lerp(br.upperPivot.rotation.x, -0.03, blend), lerp(br.lowerPivot.rotation.x, 0.1, blend));
-    } else if (speedRatio < 0.52) {
-      // Smooth 4-beat western walk
-      const freq = 5.4 + speedRatio * 3.0;
-      gaitPhase += dt * freq;
-      const amp = 0.28 + speedRatio * 0.18;
-
-      bodyPivot.position.y = 1.24 + Math.abs(Math.sin(gaitPhase * 2)) * 0.04;
-      bodyPivot.rotation.x = Math.sin(gaitPhase * 2) * 0.03;
-      neckPivot.rotation.x = 0.6 + Math.sin(gaitPhase * 2) * 0.05;
-      headPivot.rotation.x = -0.82 - Math.sin(gaitPhase * 2) * 0.04;
-      tailPivot.rotation.x = 0.22;
-      tailPivot.rotation.z = Math.sin(gaitPhase) * 0.14;
-
-      const sFL = Math.sin(gaitPhase);
-      const sFR = Math.sin(gaitPhase + Math.PI);
-      const sBL = Math.sin(gaitPhase + Math.PI * 0.5);
-      const sBR = Math.sin(gaitPhase + Math.PI * 1.5);
-
-      setPoseLeg(fl, sFL * amp, Math.max(0, -sFL) * 0.55);
-      setPoseLeg(fr, sFR * amp, Math.max(0, -sFR) * 0.55);
-      setPoseLeg(bl, sBL * amp, Math.max(0, sBL) * 0.48);
-      setPoseLeg(br, sBR * amp, Math.max(0, sBR) * 0.48);
+      modelPivot.rotation.x = lerp(modelPivot.rotation.x, 0, blend);
+      modelPivot.position.y = lerp(modelPivot.position.y, 0, blend);
+      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0 + breath * 0.008, blend);
     } else {
-      // Powerful rocking gallop / canter
-      const freq = 8.5 + speedRatio * 4.2;
-      gaitPhase += dt * freq;
-      const amp = 0.56 + (speedRatio - 0.5) * 0.48;
-
-      const sFL = Math.sin(gaitPhase);
-      const sFR = Math.sin(gaitPhase + 0.42);
-      const sBL = Math.sin(gaitPhase + Math.PI + 0.15);
-      const sBR = Math.sin(gaitPhase + Math.PI + 0.55);
-
-      bodyPivot.position.y = 1.24 + Math.sin(gaitPhase) * 0.11;
-      bodyPivot.rotation.x = Math.cos(gaitPhase) * 0.11;
-      neckPivot.rotation.x = 0.78 + Math.sin(gaitPhase - 0.4) * 0.11;
-      headPivot.rotation.x = -0.78 - Math.sin(gaitPhase - 0.4) * 0.08;
-      tailPivot.rotation.x = 0.65 + Math.sin(gaitPhase) * 0.14;
-      tailPivot.rotation.z = Math.sin(gaitPhase * 0.5) * 0.1;
-
-      setPoseLeg(fl, sFL * amp, Math.max(0, -sFL) * 0.92 + 0.12);
-      setPoseLeg(fr, sFR * amp, Math.max(0, -sFR) * 0.92 + 0.12);
-      setPoseLeg(bl, sBL * amp, Math.max(0, sBL) * 0.72 + 0.14);
-      setPoseLeg(br, sBR * amp, Math.max(0, sBR) * 0.72 + 0.14);
+      const freq = speedRatio < 0.52 ? 5.5 : 10.2;
+      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0, blend);
+      modelPivot.rotation.x = lerp(modelPivot.rotation.x, Math.sin(elapsed * freq) * speedRatio * 0.045, blend);
+      modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(elapsed * freq * 0.5)) * speedRatio * 0.05, blend);
     }
   }
 
@@ -638,10 +522,10 @@ export function createHorse(preset, x, z, rotY = 0) {
         facing += diff * Math.min(1, dt * 3.0);
         root.rotation.y = facing;
 
-        const walkSpeed = 1.55;
+        const walkSpeed = 1.6;
         root.position.x += (dx / dist) * walkSpeed * dt;
         root.position.z += (dz / dist) * walkSpeed * dt;
-        currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0.28, Math.min(1, dt * 5));
+        currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0.3, Math.min(1, dt * 5));
       }
     }
 
@@ -655,7 +539,6 @@ export function createHorse(preset, x, z, rotY = 0) {
     name: preset.name,
     preset,
     root,
-    bodyPivot,
     seatAnchor,
     get facing() {
       return facing;
@@ -674,7 +557,7 @@ export function createHorse(preset, x, z, rotY = 0) {
     updateIdleAI,
     setShadowHeightOffset(heightAboveGround) {
       const s = THREE.MathUtils.clamp(1 - heightAboveGround * 0.2, 0.45, 1);
-      shadow.scale.set(0.72 * s, 1.35 * s, 1);
+      shadow.scale.set(0.68 * s, 1.42 * s, 1);
       shadow.position.y = -heightAboveGround + 0.018;
       shadowMat.opacity = 0.32 * s;
     },
@@ -683,7 +566,6 @@ export function createHorse(preset, x, z, rotY = 0) {
       return seatAnchor.getWorldPosition(out);
     },
     getMountSidePosition(side = -1, out = new THREE.Vector3()) {
-      // side = -1 is left (traditional western mounting side), +1 is right
       const localOffset = new THREE.Vector3(side * 1.15, 0, -0.05);
       localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), facing);
       out.set(root.position.x + localOffset.x, root.position.y, root.position.z + localOffset.z);

@@ -6,7 +6,7 @@ import {
   createLeatherPBR,
   createMetalPBR,
   createWoodPlankPBR,
-} from './textures.js?v=25';
+} from './textures.js?v=26';
 
 function makeFabricMaterial(pbr, { sheenHex = 0xeed9be, ...extra } = {}) {
   return new THREE.MeshPhysicalMaterial({
@@ -893,7 +893,7 @@ export function createOldShatterhandCharacter() {
       actions.Run.setEffectiveWeight(0);
     }
 
-    // Cache leg/arm/spine bones for realistic horseback riding pose
+    // Cache leg/arm/spine bones + children for root-space horseback riding IK pose
     riderBones = {
       hips: findBone(model, ['hips']),
       spine: findBone(model, ['spine1', 'spine']),
@@ -901,10 +901,14 @@ export function createOldShatterhandCharacter() {
       rightUpLeg: findBone(model, ['rightupleg']),
       leftLeg: findBone(model, ['leftleg']),
       rightLeg: findBone(model, ['rightleg']),
+      leftFoot: findBone(model, ['leftfoot']),
+      rightFoot: findBone(model, ['rightfoot']),
       leftArm: findBone(model, ['leftarm']),
       rightArm: findBone(model, ['rightarm']),
       leftForeArm: findBone(model, ['leftforearm']),
       rightForeArm: findBone(model, ['rightforearm']),
+      leftHand: findBone(model, ['lefthand']),
+      rightHand: findBone(model, ['righthand']),
     };
 
     root.add(model);
@@ -1018,47 +1022,60 @@ export function createOldShatterhandCharacter() {
 
     mixer.update(dt);
 
-    // Smoothly blend into realistic astride horseback riding pose
+    // Smoothly blend into realistic astride horseback riding pose using root-space directions
+    // (guarantees legs hang DOWN around the horse barrel regardless of Mixamo bone axes)
     const targetMount = isMounted ? 1.0 : mountPhase;
-    mountBlend = lerp(mountBlend, targetMount, Math.min(1, dt * 10));
+    mountBlend = lerp(mountBlend, targetMount, Math.min(1, dt * 12));
     if (riderBones && mountBlend > 0.005) {
-      const m = mountBlend;
-      const gallopLean = isMounted ? speedRatio * 0.22 : 0;
-      const bounce = isMounted ? Math.sin(bandanaTime * (5.5 + speedRatio * 7.5)) * speedRatio * 0.06 : 0;
+      const m = clamp(mountBlend, 0, 1);
+      root.updateMatrixWorld(true);
 
-      if (riderBones.spine) {
-        riderBones.spine.rotation.x = lerp(riderBones.spine.rotation.x, 0.08 + gallopLean + bounce, m);
+      const _p0 = new THREE.Vector3();
+      const _p1 = new THREE.Vector3();
+      const _curDir = new THREE.Vector3();
+      const _worldTarget = new THREE.Vector3();
+      const _deltaQ = new THREE.Quaternion();
+      const _boneWorldQ = new THREE.Quaternion();
+      const _parentWorldQ = new THREE.Quaternion();
+      const _desiredLocalQ = new THREE.Quaternion();
+      const _rootQuat = new THREE.Quaternion();
+      root.getWorldQuaternion(_rootQuat);
+
+      // Orients a bone so the vector bone->childBone points along targetDirInRootSpace (+X left, +Y up, +Z forward)
+      function pointBoneToward(bone, childBone, targetDirRoot, weight) {
+        if (!bone || !childBone || !bone.parent) return;
+        bone.getWorldPosition(_p0);
+        childBone.getWorldPosition(_p1);
+        _curDir.subVectors(_p1, _p0);
+        if (_curDir.lengthSq() < 1e-6) return;
+        _curDir.normalize();
+
+        _worldTarget.copy(targetDirRoot).normalize().applyQuaternion(_rootQuat);
+        _deltaQ.setFromUnitVectors(_curDir, _worldTarget);
+
+        bone.getWorldQuaternion(_boneWorldQ);
+        _boneWorldQ.premultiply(_deltaQ);
+
+        bone.parent.getWorldQuaternion(_parentWorldQ);
+        _desiredLocalQ.copy(_parentWorldQ).invert().multiply(_boneWorldQ);
+        bone.quaternion.slerp(_desiredLocalQ, weight);
+        bone.updateMatrixWorld(true);
       }
-      // Spread thighs astride the horse barrel and bend knees into stirrups
-      if (riderBones.leftUpLeg) {
-        riderBones.leftUpLeg.rotation.x = lerp(riderBones.leftUpLeg.rotation.x, -1.05, m);
-        riderBones.leftUpLeg.rotation.z = lerp(riderBones.leftUpLeg.rotation.z, 0.48, m);
-      }
-      if (riderBones.rightUpLeg) {
-        riderBones.rightUpLeg.rotation.x = lerp(riderBones.rightUpLeg.rotation.x, -1.05, m);
-        riderBones.rightUpLeg.rotation.z = lerp(riderBones.rightUpLeg.rotation.z, -0.48, m);
-      }
-      if (riderBones.leftLeg) {
-        riderBones.leftLeg.rotation.x = lerp(riderBones.leftLeg.rotation.x, 1.15, m);
-      }
-      if (riderBones.rightLeg) {
-        riderBones.rightLeg.rotation.x = lerp(riderBones.rightLeg.rotation.x, 1.15, m);
-      }
-      // Hands forward holding the leather reins
-      if (riderBones.leftArm) {
-        riderBones.leftArm.rotation.x = lerp(riderBones.leftArm.rotation.x, -0.58 + gallopLean * 0.4, m);
-        riderBones.leftArm.rotation.z = lerp(riderBones.leftArm.rotation.z, -0.22, m);
-      }
-      if (riderBones.rightArm) {
-        riderBones.rightArm.rotation.x = lerp(riderBones.rightArm.rotation.x, -0.58 + gallopLean * 0.4, m);
-        riderBones.rightArm.rotation.z = lerp(riderBones.rightArm.rotation.z, 0.22, m);
-      }
-      if (riderBones.leftForeArm) {
-        riderBones.leftForeArm.rotation.x = lerp(riderBones.leftForeArm.rotation.x, -0.45, m);
-      }
-      if (riderBones.rightForeArm) {
-        riderBones.rightForeArm.rotation.x = lerp(riderBones.rightForeArm.rotation.x, -0.45, m);
-      }
+
+      const gallopLean = isMounted ? speedRatio * 0.2 : 0;
+      // Thighs go OUT around the horse barrel, DOWN toward the ground, slightly FORWARD
+      pointBoneToward(riderBones.leftUpLeg, riderBones.leftLeg, new THREE.Vector3(0.56, -0.74, 0.36), m);
+      pointBoneToward(riderBones.rightUpLeg, riderBones.rightLeg, new THREE.Vector3(-0.56, -0.74, 0.36), m);
+
+      // Shins hang straight DOWN into the stirrups (never pointing up!)
+      pointBoneToward(riderBones.leftLeg, riderBones.leftFoot, new THREE.Vector3(0.1, -0.97, -0.18), m);
+      pointBoneToward(riderBones.rightLeg, riderBones.rightFoot, new THREE.Vector3(-0.1, -0.97, -0.18), m);
+
+      // Arms relax downward and forward holding the leather reins
+      pointBoneToward(riderBones.leftArm, riderBones.leftForeArm, new THREE.Vector3(0.18, -0.82, 0.54 + gallopLean), m);
+      pointBoneToward(riderBones.rightArm, riderBones.rightForeArm, new THREE.Vector3(-0.18, -0.82, 0.54 + gallopLean), m);
+      pointBoneToward(riderBones.leftForeArm, riderBones.leftHand, new THREE.Vector3(-0.14, -0.18, 0.97), m);
+      pointBoneToward(riderBones.rightForeArm, riderBones.rightHand, new THREE.Vector3(0.14, -0.18, 0.97), m);
     }
   }
 
