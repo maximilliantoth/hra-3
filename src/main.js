@@ -4,11 +4,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
-import { createWesternTown } from './town.js?v=39';
+import { createWesternTown } from './town.js?v=40';
 import { setTextureAnisotropy } from './textures.js?v=36';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
 import { createHDRISky } from './sky.js?v=2';
 import { createDustSystem } from './dust.js?v=1';
+import { createWorldMap } from './map.js?v=1';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -43,16 +44,17 @@ sunLight.castShadow = true;
 sunLight.shadow.mapSize.width = 2048;
 sunLight.shadow.mapSize.height = 2048;
 sunLight.shadow.camera.near = 10;
-sunLight.shadow.camera.far = 190;
-sunLight.shadow.camera.left = -58;
-sunLight.shadow.camera.right = 58;
-sunLight.shadow.camera.top = 58;
-sunLight.shadow.camera.bottom = -58;
+sunLight.shadow.camera.far = 220;
+sunLight.shadow.camera.left = -64;
+sunLight.shadow.camera.right = 64;
+sunLight.shadow.camera.top = 64;
+sunLight.shadow.camera.bottom = -64;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
+scene.add(sunLight.target);
 
 // --- Camera ---
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 420);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 620);
 
 // --- Post-Processing: HDR Emissive Bloom ---
 const composerTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
@@ -150,8 +152,13 @@ function updateDayNightCycle(dt, elapsedSec) {
   scene.fog.density = THREE.MathUtils.lerp(k0.fogD, k1.fogD, smoothF);
 
   // Directional light follows sun during day and cool moon at night (reusing shadow map!)
+  // Tracks player position so dynamic shadows stay crisp across the entire open world
   const activeDir = _sunDir.y >= -0.05 ? _sunDir : _moonDir;
-  sunLight.position.copy(activeDir).multiplyScalar(92);
+  const focusX = typeof playerPos !== 'undefined' ? Math.round(playerPos.x / 2) * 2 : 0;
+  const focusZ = typeof playerPos !== 'undefined' ? Math.round(playerPos.z / 2) * 2 : 0;
+  sunLight.target.position.set(focusX, 0, focusZ);
+  sunLight.position.copy(activeDir).multiplyScalar(96).add(sunLight.target.position);
+  sunLight.target.updateMatrixWorld();
   lerpCycleColor(sunLight.color, k0.sun, k1.sun, smoothF);
   sunLight.intensity = THREE.MathUtils.lerp(k0.sunI, k1.sunI, smoothF);
 
@@ -173,6 +180,11 @@ function updateDayNightCycle(dt, elapsedSec) {
 const town = createWesternTown();
 scene.add(town.group);
 const dustSystem = createDustSystem(scene, town.getTerrainHeight);
+const worldMap = createWorldMap({
+  mapData: town.mapData,
+  locations: town.locations,
+  getTerrainHeight: town.getTerrainHeight,
+});
 
 const playerChar = createOldShatterhandCharacter();
 const playerPos = new THREE.Vector3(0, 0, 12);
@@ -271,6 +283,17 @@ let camDist = camDistances[camDistIndex];
 window.addEventListener('keydown', (e) => {
   const wasDown = !!keys[e.code];
   keys[e.code] = true;
+  if (e.code === 'KeyM' && isPlaying && !wasDown) {
+    worldMap.toggle();
+    e.preventDefault();
+    return;
+  }
+  if (e.code === 'Escape' && worldMap.isOpen()) {
+    worldMap.close();
+    e.preventDefault();
+    return;
+  }
+  if (worldMap.isOpen()) return;
   if (e.code === 'KeyV' && isPlaying) {
     camDistIndex = (camDistIndex + 1) % camDistances.length;
   }
@@ -296,14 +319,14 @@ function handleLookDelta(dx, dy) {
 }
 
 canvas.addEventListener('mousedown', (e) => {
-  if (!isPlaying) return;
+  if (!isPlaying || worldMap.isOpen()) return;
   isDragging = true;
   lastMouseX = e.clientX;
   lastMouseY = e.clientY;
 });
 
 canvas.addEventListener('click', () => {
-  if (isPlaying && !document.pointerLockElement && canvas.requestPointerLock) {
+  if (isPlaying && !worldMap.isOpen() && !document.pointerLockElement && canvas.requestPointerLock) {
     try {
       const maybePromise = canvas.requestPointerLock();
       if (maybePromise && typeof maybePromise.catch === 'function') {
@@ -326,7 +349,7 @@ window.addEventListener('mouseup', () => {
 let hasLastMouse = false;
 
 window.addEventListener('mousemove', (e) => {
-  if (!isPlaying) return;
+  if (!isPlaying || worldMap.isOpen()) return;
   if (document.pointerLockElement === canvas) {
     handleLookDelta(e.movementX, e.movementY);
     return;
@@ -453,7 +476,8 @@ function animate() {
   elapsed += dt;
 
   // Allow smooth keyboard camera turning (Q left, R/F up/down; E mounts/dismounts horses)
-  if (isPlaying) {
+  const controlsActive = isPlaying && !worldMap.isOpen();
+  if (controlsActive) {
     if (keys['KeyQ']) camYaw += 3.4 * dt;
     if (keys['KeyR']) camPitch = THREE.MathUtils.clamp(camPitch - 2.2 * dt, -0.55, 1.15);
     if (keys['KeyF']) camPitch = THREE.MathUtils.clamp(camPitch + 2.2 * dt, -0.55, 1.15);
@@ -476,7 +500,7 @@ function animate() {
   // Movement input
   let moveX = 0;
   let moveZ = 0;
-  if (isPlaying) {
+  if (controlsActive) {
     if (keys['KeyW'] || keys['ArrowUp']) moveZ -= 1;
     if (keys['KeyS'] || keys['ArrowDown']) moveZ += 1;
     if (keys['KeyA'] || keys['ArrowLeft']) moveX -= 1;
@@ -936,6 +960,9 @@ function animate() {
   if (isPlaying) {
     updateHUD(isGrounded ? speedMode : 'Skok');
   }
+
+  // Update corner minimap & full-screen interactive world map
+  worldMap.update(elapsed, playerPos, playerFacing, horses, activeHorse);
 
   composer.render();
 }

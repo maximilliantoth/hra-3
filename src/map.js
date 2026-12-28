@@ -1,0 +1,597 @@
+/**
+ * Interactive Western Minimap & Full-Screen World Map
+ * - Pre-renders topographic parchment terrain from real world elevation & mesas
+ * - Circular corner minimap (click or press M to expand)
+ * - Full-screen cartographic map with landmark icons, hover info & click waypoint
+ */
+export function createWorldMap({ mapData, locations, getTerrainHeight }) {
+  const WORLD_RADIUS = mapData.worldLimit || 215;
+  const WORLD_SPAN = WORLD_RADIUS * 2;
+  const BASE_SIZE = 560; // offscreen parchment terrain texture
+
+  let isOpen = false;
+  let waypoint = null; // { x, z, label }
+  let hoveredLandmark = null;
+
+  // --- DOM Construction ---
+  const miniWrap = document.createElement('div');
+  miniWrap.id = 'minimap-wrap';
+  miniWrap.className = 'minimap-wrap';
+  miniWrap.title = 'Otvoriť mapu sveta (M)';
+  miniWrap.innerHTML = `
+    <canvas id="minimap-canvas" width="336" height="336"></canvas>
+    <div class="minimap-cardinal n">S</div>
+    <div class="minimap-cardinal s">J</div>
+    <div class="minimap-cardinal e">V</div>
+    <div class="minimap-cardinal w">Z</div>
+    <div class="minimap-hint"><kbd>M</kbd></div>
+  `;
+  document.body.appendChild(miniWrap);
+
+  const miniCanvas = miniWrap.querySelector('#minimap-canvas');
+  const miniCtx = miniCanvas.getContext('2d');
+
+  const fullOverlay = document.createElement('div');
+  fullOverlay.id = 'world-map-overlay';
+  fullOverlay.className = 'world-map-overlay hidden';
+  fullOverlay.innerHTML = `
+    <div class="world-map-frame">
+      <div class="world-map-header">
+        <div>
+          <div class="world-map-title">Mapa Západného Údolia</div>
+          <div id="world-map-status" class="world-map-status">Klikni na mapu pre nastavenie bodu trasy</div>
+        </div>
+        <button id="world-map-close" class="world-map-close" title="Zavrieť (M / Esc)">✕</button>
+      </div>
+      <div class="world-map-canvas-wrap">
+        <canvas id="world-map-canvas" width="900" height="900"></canvas>
+        <div id="world-map-tooltip" class="world-map-tooltip hidden"></div>
+      </div>
+      <div class="world-map-legend">
+        <span><i class="leg-dot player"></i> Hráč</span>
+        <span><i class="leg-dot horse"></i> Kôň</span>
+        <span><i class="leg-dot oasis"></i> Oáza</span>
+        <span><i class="leg-dot mine"></i> Baňa</span>
+        <span><i class="leg-dot ranch"></i> Ranč</span>
+        <span><i class="leg-dot tower"></i> Veža</span>
+        <span><i class="leg-dot camp"></i> Tábor</span>
+        <span><i class="leg-dot waypoint"></i> Bod trasy</span>
+        <span class="leg-sep"><kbd>M</kbd> / <kbd>Esc</kbd> Zavrieť</span>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(fullOverlay);
+
+  const fullCanvas = fullOverlay.querySelector('#world-map-canvas');
+  const fullCtx = fullCanvas.getContext('2d');
+  const statusEl = fullOverlay.querySelector('#world-map-status');
+  const tooltipEl = fullOverlay.querySelector('#world-map-tooltip');
+  const closeBtn = fullOverlay.querySelector('#world-map-close');
+
+  // --- Coordinate helpers ---
+  function worldToBase(wx, wz) {
+    return {
+      u: ((wx + WORLD_RADIUS) / WORLD_SPAN) * BASE_SIZE,
+      v: ((wz + WORLD_RADIUS) / WORLD_SPAN) * BASE_SIZE,
+    };
+  }
+
+  function fullCanvasToWorld(clientX, clientY) {
+    const rect = fullCanvas.getBoundingClientRect();
+    const nx = (clientX - rect.left) / rect.width;
+    const ny = (clientY - rect.top) / rect.height;
+    return {
+      x: nx * WORLD_SPAN - WORLD_RADIUS,
+      z: ny * WORLD_SPAN - WORLD_RADIUS,
+      px: (clientX - rect.left),
+      py: (clientY - rect.top),
+    };
+  }
+
+  // --- Pre-render Topographic Parchment Base Canvas ---
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = BASE_SIZE;
+  baseCanvas.height = BASE_SIZE;
+  const bCtx = baseCanvas.getContext('2d');
+
+  (function buildParchmentBase() {
+    // 1. Elevation-shaded parchment sand field
+    const img = bCtx.createImageData(BASE_SIZE, BASE_SIZE);
+    const data = img.data;
+    for (let py = 0; py < BASE_SIZE; py++) {
+      const wz = (py / BASE_SIZE) * WORLD_SPAN - WORLD_RADIUS;
+      for (let px = 0; px < BASE_SIZE; px++) {
+        const wx = (px / BASE_SIZE) * WORLD_SPAN - WORLD_RADIUS;
+        const h = getTerrainHeight(wx, wz);
+
+        // Subtle topographic contour lines every 1.6m
+        const contour = Math.abs(((h + 20) % 1.6) - 0.8);
+        const lineDark = contour < 0.065 ? 0.9 : 1.0;
+
+        // Warm parchment base palette
+        const shade = Math.max(-1, Math.min(1, h / 5.5));
+        const r = Math.min(255, Math.max(0, (216 + shade * 18) * lineDark));
+        const g = Math.min(255, Math.max(0, (186 + shade * 14) * lineDark));
+        const b = Math.min(255, Math.max(0, (140 + shade * 9) * lineDark));
+
+        const idx = (py * BASE_SIZE + px) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = 255;
+      }
+    }
+    bCtx.putImageData(img, 0, 0);
+
+    // 2. Red-rock Mesas
+    (mapData.mesas || []).forEach((m) => {
+      const p = worldToBase(m.x, m.z);
+      const rBot = (m.rBot / WORLD_SPAN) * BASE_SIZE;
+      const rTop = (m.rTop / WORLD_SPAN) * BASE_SIZE;
+
+      bCtx.save();
+      bCtx.beginPath();
+      bCtx.arc(p.u, p.v, rBot, 0, Math.PI * 2);
+      bCtx.fillStyle = 'rgba(138, 79, 49, 0.55)';
+      bCtx.fill();
+      bCtx.lineWidth = 1.5;
+      bCtx.strokeStyle = 'rgba(92, 48, 28, 0.6)';
+      bCtx.stroke();
+
+      bCtx.beginPath();
+      bCtx.arc(p.u, p.v, rTop, 0, Math.PI * 2);
+      bCtx.fillStyle = 'rgba(164, 96, 61, 0.72)';
+      bCtx.fill();
+      bCtx.strokeStyle = 'rgba(72, 36, 20, 0.65)';
+      bCtx.stroke();
+      bCtx.restore();
+    });
+
+    // 3. Curved dirt trails radiating to landmarks
+    bCtx.save();
+    bCtx.lineCap = 'round';
+    bCtx.lineJoin = 'round';
+    (mapData.trails || []).forEach((trail) => {
+      if (!trail.points || trail.points.length < 2) return;
+      const wPx = Math.max(2.5, (trail.width / WORLD_SPAN) * BASE_SIZE * 1.15);
+
+      bCtx.beginPath();
+      trail.points.forEach(([tx, tz], i) => {
+        const pt = worldToBase(tx, tz);
+        if (i === 0) bCtx.moveTo(pt.u, pt.v);
+        else bCtx.lineTo(pt.u, pt.v);
+      });
+      bCtx.strokeStyle = 'rgba(116, 82, 50, 0.65)';
+      bCtx.lineWidth = wPx + 1.5;
+      bCtx.stroke();
+
+      bCtx.strokeStyle = 'rgba(232, 206, 166, 0.85)';
+      bCtx.lineWidth = wPx;
+      bCtx.stroke();
+    });
+    bCtx.restore();
+
+    // 4. Main Town Roads
+    (mapData.mainRoads || []).forEach((rd) => {
+      const p = worldToBase(rd.x - rd.w / 2, rd.z - rd.d / 2);
+      const rw = (rd.w / WORLD_SPAN) * BASE_SIZE;
+      const rdPx = (rd.d / WORLD_SPAN) * BASE_SIZE;
+      bCtx.fillStyle = 'rgba(236, 212, 174, 0.9)';
+      bCtx.strokeStyle = 'rgba(118, 84, 52, 0.55)';
+      bCtx.lineWidth = 1;
+      bCtx.fillRect(p.u, p.v, rw, rdPx);
+      bCtx.strokeRect(p.u, p.v, rw, rdPx);
+    });
+
+    // 5. Silver Creek Oasis Water
+    if (mapData.oasis) {
+      const o = mapData.oasis;
+      const p = worldToBase(o.x, o.z);
+      const rx = (o.rx / WORLD_SPAN) * BASE_SIZE;
+      const rz = (o.rz / WORLD_SPAN) * BASE_SIZE;
+      bCtx.save();
+      bCtx.beginPath();
+      bCtx.ellipse(p.u, p.v, rx, rz, 0, 0, Math.PI * 2);
+      bCtx.fillStyle = '#3b8291';
+      bCtx.fill();
+      bCtx.lineWidth = 2;
+      bCtx.strokeStyle = '#6f5a3f';
+      bCtx.stroke();
+      bCtx.restore();
+    }
+
+    // 6. Horse Corral
+    if (mapData.corral) {
+      const c = mapData.corral;
+      const p = worldToBase(c.minX, c.minZ);
+      const cw = ((c.maxX - c.minX) / WORLD_SPAN) * BASE_SIZE;
+      const cd = ((c.maxZ - c.minZ) / WORLD_SPAN) * BASE_SIZE;
+      bCtx.fillStyle = 'rgba(166, 128, 84, 0.45)';
+      bCtx.strokeStyle = '#5c3c22';
+      bCtx.lineWidth = 1.6;
+      bCtx.fillRect(p.u, p.v, cw, cd);
+      bCtx.strokeRect(p.u, p.v, cw, cd);
+    }
+
+    // 7. Town Building Footprints
+    (mapData.buildings || []).forEach((bld) => {
+      const p = worldToBase(bld.x, bld.z);
+      const bw = Math.max(4, (bld.w / WORLD_SPAN) * BASE_SIZE);
+      const bd = Math.max(4, (bld.d / WORLD_SPAN) * BASE_SIZE);
+      bCtx.save();
+      bCtx.translate(p.u, p.v);
+      bCtx.rotate(-bld.rotY);
+      bCtx.fillStyle = bld.isSaloon ? '#8e3824' : bld.isChurch ? '#f0eadb' : '#5e3b22';
+      bCtx.strokeStyle = '#2d1a0d';
+      bCtx.lineWidth = 1;
+      bCtx.fillRect(-bw / 2, -bd / 2, bw, bd);
+      bCtx.strokeRect(-bw / 2, -bd / 2, bw, bd);
+      bCtx.restore();
+    });
+
+    // 8. Soft vintage map vignette around basin edge
+    const grad = bCtx.createRadialGradient(
+      BASE_SIZE / 2,
+      BASE_SIZE / 2,
+      BASE_SIZE * 0.34,
+      BASE_SIZE / 2,
+      BASE_SIZE / 2,
+      BASE_SIZE * 0.56
+    );
+    grad.addColorStop(0, 'rgba(60, 34, 14, 0)');
+    grad.addColorStop(1, 'rgba(46, 26, 12, 0.48)');
+    bCtx.fillStyle = grad;
+    bCtx.fillRect(0, 0, BASE_SIZE, BASE_SIZE);
+  })();
+
+  // --- Shared Landmark Icon Colors ---
+  const LANDMARK_META = {
+    oasis: { color: '#2b8a9c', glyph: '≈' },
+    mine: { color: '#5c4b3b', glyph: '⛏' },
+    ranch: { color: '#a84a2a', glyph: '⌂' },
+    tower: { color: '#7c5328', glyph: '▲' },
+    cemetery: { color: '#4c4c52', glyph: '✝' },
+    camp: { color: '#d46a24', glyph: '●' },
+  };
+
+  function getMajorLandmarks() {
+    return (locations || []).filter((l) => l.type && LANDMARK_META[l.type]);
+  }
+
+  function drawWaypointMarker(ctx, x, y, pulse = 0, size = 10) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.PI / 4);
+    const s = size * (1 + Math.sin(pulse) * 0.1);
+    ctx.fillStyle = '#f2be4c';
+    ctx.strokeStyle = '#2d190a';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-s / 2, -s / 2, s, s);
+    ctx.strokeRect(-s / 2, -s / 2, s, s);
+    ctx.restore();
+  }
+
+  function drawPlayerArrow(ctx, x, y, facing, size = 11) {
+    // Player facing=PI looks North (-Z, up on canvas). facing=0 looks South (+Z, down).
+    const canvasAngle = Math.PI - facing;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(canvasAngle);
+    ctx.beginPath();
+    ctx.moveTo(0, -size);
+    ctx.lineTo(size * 0.68, size * 0.72);
+    ctx.lineTo(0, size * 0.3);
+    ctx.lineTo(-size * 0.68, size * 0.72);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#1f1209';
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // --- Interaction Handlers ---
+  function openMap() {
+    if (isOpen) return;
+    isOpen = true;
+    fullOverlay.classList.remove('hidden');
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function closeMap() {
+    if (!isOpen) return;
+    isOpen = false;
+    fullOverlay.classList.add('hidden');
+    tooltipEl.classList.add('hidden');
+  }
+
+  function toggleMap() {
+    if (isOpen) closeMap();
+    else openMap();
+  }
+
+  miniWrap.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleMap();
+  });
+
+  closeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeMap();
+  });
+
+  fullOverlay.addEventListener('click', (e) => {
+    if (e.target === fullOverlay) closeMap();
+  });
+
+  fullCanvas.addEventListener('mousemove', (e) => {
+    const pos = fullCanvasToWorld(e.clientX, e.clientY);
+    const landmarks = getMajorLandmarks();
+    let found = null;
+    let bestD = 18;
+    for (let i = 0; i < landmarks.length; i++) {
+      const lm = landmarks[i];
+      const d = Math.hypot(pos.x - lm.x, pos.z - lm.z);
+      if (d < bestD) {
+        bestD = d;
+        found = lm;
+      }
+    }
+    hoveredLandmark = found;
+    if (found) {
+      tooltipEl.innerHTML = `<strong>${found.name}</strong><br/><span>${found.subtitle || ''}</span>`;
+      tooltipEl.style.left = `${Math.min(pos.px + 14, fullCanvas.clientWidth - 190)}px`;
+      tooltipEl.style.top = `${Math.max(10, pos.py - 12)}px`;
+      tooltipEl.classList.remove('hidden');
+      fullCanvas.style.cursor = 'pointer';
+    } else {
+      tooltipEl.classList.add('hidden');
+      fullCanvas.style.cursor = 'crosshair';
+    }
+  });
+
+  fullCanvas.addEventListener('mouseleave', () => {
+    hoveredLandmark = null;
+    tooltipEl.classList.add('hidden');
+  });
+
+  fullCanvas.addEventListener('click', (e) => {
+    const pos = fullCanvasToWorld(e.clientX, e.clientY);
+    const clampedX = Math.max(-WORLD_RADIUS + 4, Math.min(WORLD_RADIUS - 4, pos.x));
+    const clampedZ = Math.max(-WORLD_RADIUS + 4, Math.min(WORLD_RADIUS - 4, pos.z));
+
+    // Toggle off if clicking close to existing waypoint
+    if (waypoint && Math.hypot(clampedX - waypoint.x, clampedZ - waypoint.z) < 12) {
+      waypoint = null;
+      statusEl.textContent = 'Bod trasy zrušený · Klikni na mapu pre nový';
+      return;
+    }
+
+    if (hoveredLandmark) {
+      waypoint = { x: hoveredLandmark.x, z: hoveredLandmark.z, label: hoveredLandmark.name };
+      statusEl.textContent = `Cieľ: ${hoveredLandmark.name}`;
+    } else {
+      waypoint = { x: clampedX, z: clampedZ, label: 'Bod trasy' };
+      statusEl.textContent = 'Nastavený vlastný bod trasy';
+    }
+  });
+
+  // --- Per-Frame Update & Rendering ---
+  function update(elapsed, playerPos, playerFacing, horses = [], activeHorse = null) {
+    // 1. Update Corner Circular Minimap (cropped around player)
+    const mW = miniCanvas.width;
+    const mH = miniCanvas.height;
+    const mCx = mW / 2;
+    const mCy = mH / 2;
+    const viewWorldRadius = 92; // meters visible from center to rim
+    const scale = mCx / viewWorldRadius;
+
+    miniCtx.clearRect(0, 0, mW, mH);
+    miniCtx.save();
+    miniCtx.beginPath();
+    miniCtx.arc(mCx, mCy, mCx - 2, 0, Math.PI * 2);
+    miniCtx.clip();
+
+    // Draw zoomed slice of parchment base centered on player
+    const pBase = worldToBase(playerPos.x, playerPos.z);
+    const srcRadius = (viewWorldRadius / WORLD_SPAN) * BASE_SIZE;
+    miniCtx.fillStyle = '#3b2414';
+    miniCtx.fillRect(0, 0, mW, mH);
+    miniCtx.drawImage(
+      baseCanvas,
+      pBase.u - srcRadius,
+      pBase.v - srcRadius,
+      srcRadius * 2,
+      srcRadius * 2,
+      0,
+      0,
+      mW,
+      mH
+    );
+
+    // Draw landmarks inside minimap
+    const landmarks = getMajorLandmarks();
+    landmarks.forEach((lm) => {
+      const dx = (lm.x - playerPos.x) * scale;
+      const dz = (lm.z - playerPos.z) * scale;
+      if (Math.hypot(dx, dz) > mCx + 14) return;
+      const meta = LANDMARK_META[lm.type];
+      miniCtx.beginPath();
+      miniCtx.arc(mCx + dx, mCy + dz, 7.5, 0, Math.PI * 2);
+      miniCtx.fillStyle = meta.color;
+      miniCtx.fill();
+      miniCtx.lineWidth = 2;
+      miniCtx.strokeStyle = '#f3dfc1';
+      miniCtx.stroke();
+    });
+
+    // Draw horses on minimap
+    horses.forEach((h) => {
+      const dx = (h.root.position.x - playerPos.x) * scale;
+      const dz = (h.root.position.z - playerPos.z) * scale;
+      if (Math.hypot(dx, dz) > mCx - 4) return;
+      miniCtx.beginPath();
+      miniCtx.arc(mCx + dx, mCy + dz, h === activeHorse ? 6.5 : 5, 0, Math.PI * 2);
+      miniCtx.fillStyle = h === activeHorse ? '#f2be4c' : '#6e3f1d';
+      miniCtx.fill();
+      miniCtx.lineWidth = 1.5;
+      miniCtx.strokeStyle = '#f7e6c4';
+      miniCtx.stroke();
+    });
+
+    // Draw waypoint (or clamp arrow to rim)
+    if (waypoint) {
+      const dx = (waypoint.x - playerPos.x) * scale;
+      const dz = (waypoint.z - playerPos.z) * scale;
+      const dist = Math.hypot(dx, dz);
+      const maxR = mCx - 16;
+      if (dist <= maxR) {
+        drawWaypointMarker(miniCtx, mCx + dx, mCy + dz, elapsed * 4, 12);
+      } else {
+        const rx = (dx / dist) * maxR;
+        const rz = (dz / dist) * maxR;
+        drawWaypointMarker(miniCtx, mCx + rx, mCy + rz, elapsed * 4, 11);
+      }
+    }
+
+    // Player chevron in center
+    drawPlayerArrow(miniCtx, mCx, mCy, playerFacing, 13);
+
+    miniCtx.restore();
+
+    // Crisp brass inner border
+    miniCtx.beginPath();
+    miniCtx.arc(mCx, mCy, mCx - 3, 0, Math.PI * 2);
+    miniCtx.lineWidth = 4;
+    miniCtx.strokeStyle = 'rgba(224, 166, 75, 0.85)';
+    miniCtx.stroke();
+
+    // 2. Render Full-Screen Map only when open
+    if (!isOpen) return;
+
+    const fW = fullCanvas.width;
+    const fH = fullCanvas.height;
+    const worldToFull = (wx, wz) => ({
+      x: ((wx + WORLD_RADIUS) / WORLD_SPAN) * fW,
+      y: ((wz + WORLD_RADIUS) / WORLD_SPAN) * fH,
+    });
+
+    fullCtx.clearRect(0, 0, fW, fH);
+    fullCtx.drawImage(baseCanvas, 0, 0, fW, fH);
+
+    // Subtle cartographic grid
+    fullCtx.save();
+    fullCtx.strokeStyle = 'rgba(92, 60, 32, 0.14)';
+    fullCtx.lineWidth = 1;
+    for (let g = -150; g <= 150; g += 50) {
+      const p1 = worldToFull(g, -WORLD_RADIUS);
+      const p2 = worldToFull(g, WORLD_RADIUS);
+      fullCtx.beginPath();
+      fullCtx.moveTo(p1.x, p1.y);
+      fullCtx.lineTo(p2.x, p2.y);
+      fullCtx.stroke();
+      const q1 = worldToFull(-WORLD_RADIUS, g);
+      const q2 = worldToFull(WORLD_RADIUS, g);
+      fullCtx.beginPath();
+      fullCtx.moveTo(q1.x, q1.y);
+      fullCtx.lineTo(q2.x, q2.y);
+      fullCtx.stroke();
+    }
+    fullCtx.restore();
+
+    // Town label
+    const townCenter = worldToFull(0, -10);
+    fullCtx.save();
+    fullCtx.font = 'bold 20px Georgia, serif';
+    fullCtx.textAlign = 'center';
+    fullCtx.fillStyle = '#2d1a0d';
+    fullCtx.strokeStyle = 'rgba(243, 223, 193, 0.85)';
+    fullCtx.lineWidth = 4;
+    fullCtx.strokeText('Strieborný Kaňon', townCenter.x, townCenter.y - 82);
+    fullCtx.fillText('Strieborný Kaňon', townCenter.x, townCenter.y - 82);
+    fullCtx.restore();
+
+    // Landmarks with icons & Slovak labels
+    landmarks.forEach((lm) => {
+      const pt = worldToFull(lm.x, lm.z);
+      const meta = LANDMARK_META[lm.type];
+      const isHover = hoveredLandmark && hoveredLandmark.id === lm.id;
+      const rad = isHover ? 16 : 13;
+
+      fullCtx.save();
+      fullCtx.beginPath();
+      fullCtx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+      fullCtx.fillStyle = meta.color;
+      fullCtx.fill();
+      fullCtx.lineWidth = isHover ? 3.5 : 2.5;
+      fullCtx.strokeStyle = isHover ? '#ffe299' : '#f3dfc1';
+      fullCtx.stroke();
+
+      fullCtx.font = 'bold 14px system-ui, sans-serif';
+      fullCtx.textAlign = 'center';
+      fullCtx.textBaseline = 'middle';
+      fullCtx.fillStyle = '#fff8ea';
+      fullCtx.fillText(meta.glyph, pt.x, pt.y + 0.5);
+
+      fullCtx.font = '600 14px system-ui, sans-serif';
+      fullCtx.textBaseline = 'top';
+      fullCtx.strokeStyle = 'rgba(243, 223, 193, 0.92)';
+      fullCtx.lineWidth = 3.5;
+      fullCtx.strokeText(lm.name, pt.x, pt.y + rad + 4);
+      fullCtx.fillStyle = '#28160b';
+      fullCtx.fillText(lm.name, pt.x, pt.y + rad + 4);
+      fullCtx.restore();
+    });
+
+    // Horses
+    horses.forEach((h) => {
+      const pt = worldToFull(h.root.position.x, h.root.position.z);
+      fullCtx.beginPath();
+      fullCtx.arc(pt.x, pt.y, h === activeHorse ? 8 : 6.5, 0, Math.PI * 2);
+      fullCtx.fillStyle = h === activeHorse ? '#f2be4c' : '#6e3f1d';
+      fullCtx.fill();
+      fullCtx.lineWidth = 2;
+      fullCtx.strokeStyle = '#fff4da';
+      fullCtx.stroke();
+    });
+
+    // Active waypoint + dashed route line from player
+    if (waypoint) {
+      const pPt = worldToFull(playerPos.x, playerPos.z);
+      const wPt = worldToFull(waypoint.x, waypoint.z);
+      fullCtx.save();
+      fullCtx.setLineDash([8, 6]);
+      fullCtx.strokeStyle = 'rgba(242, 190, 76, 0.88)';
+      fullCtx.lineWidth = 3;
+      fullCtx.beginPath();
+      fullCtx.moveTo(pPt.x, pPt.y);
+      fullCtx.lineTo(wPt.x, wPt.y);
+      fullCtx.stroke();
+      fullCtx.restore();
+
+      drawWaypointMarker(fullCtx, wPt.x, wPt.y, elapsed * 4, 16);
+
+      const distMeters = Math.round(Math.hypot(waypoint.x - playerPos.x, waypoint.z - playerPos.z));
+      statusEl.textContent = `${waypoint.label} · ${distMeters} m`;
+    }
+
+    // Player marker
+    const pFull = worldToFull(playerPos.x, playerPos.z);
+    drawPlayerArrow(fullCtx, pFull.x, pFull.y, playerFacing, 16);
+  }
+
+  return {
+    update,
+    toggle: toggleMap,
+    open: openMap,
+    close: closeMap,
+    isOpen: () => isOpen,
+  };
+}
