@@ -541,7 +541,43 @@ export function createHorse(preset, x, z, rotY = 0) {
   seatAnchor.position.set(0, 2.34, -0.03);
   modelPivot.add(seatAnchor);
 
-  // Animation state
+  // Floating "Zzz" sleep indicator sprites (shown only while horse is sleeping)
+  function createZzzSprite(text, size) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.font = 'bold 46px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(42, 26, 12, 0.72)';
+    ctx.strokeText(text, 32, 34);
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillText(text, 32, 34);
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(size, size, 1);
+    return sprite;
+  }
+
+  const zzzGroup = new THREE.Group();
+  zzzGroup.position.set(0, 1.55, 1.15);
+  const zzzSprites = [
+    { sprite: createZzzSprite('Z', 0.42), phase: 0.0 },
+    { sprite: createZzzSprite('z', 0.34), phase: 0.33 },
+    { sprite: createZzzSprite('z', 0.28), phase: 0.66 },
+  ];
+  zzzSprites.forEach((z) => zzzGroup.add(z.sprite));
+  root.add(zzzGroup);
+
+  // Animation & sleep state (horses in corral start sitting down & sleeping)
   let mixer = null;
   let runAction = null;
   let loaded = false;
@@ -551,6 +587,14 @@ export function createHorse(preset, x, z, rotY = 0) {
   let wanderTarget = null;
   let wanderPause = 1.5 + Math.random() * 3.0;
   let currentSpeed = 0;
+
+  let sleepState = 'sleeping'; // 'sleeping' | 'waking' | 'awake'
+  let sleepBlend = 1.0; // 1 = fully seated & sleeping, 0 = standing awake
+  let wakeTimer = 0;
+  const WAKE_DURATION = 0.85;
+  let kickJoltTimer = 0;
+  const restSide = Math.random() < 0.5 ? 1 : -1;
+  const SLEEP_LEG_TIME = 0.45; // folded-leg phase inside Horse.glb clip
 
   loadHorseGLB()
     .then((gltf) => {
@@ -661,14 +705,56 @@ export function createHorse(preset, x, z, rotY = 0) {
     const clamp = THREE.MathUtils.clamp;
     const blend = Math.min(1, dt * 8);
 
-    if (loaded && mixer && runAction) {
-      // Subtle breeze & gallop sway on the flowing mane hair & layered tail
-    const breeze = Math.sin(idleTime * (2.0 + speedRatio * 5.0) + idlePhaseOffset);
-    maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08);
-    tailGroup.rotation.z = Math.sin(idleTime * 1.65 + idlePhaseOffset) * (0.14 + speedRatio * 0.1);
-    tailGroup.rotation.x = lerp(tailGroup.rotation.x, speedRatio * 0.55, blend);
+    // Advance sleep/wake transition smoothly
+    if (sleepState === 'waking') {
+      wakeTimer += dt;
+      const t = clamp(wakeTimer / WAKE_DURATION, 0, 1);
+      // Smooth ease-in-out stand-up curve
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      sleepBlend = 1.0 - ease;
+      if (t >= 1) {
+        sleepState = 'awake';
+        sleepBlend = 0.0;
+        idleMode = 'stand';
+        idleModeTimer = 2.5;
+      }
+    } else if (sleepState === 'sleeping') {
+      sleepBlend = lerp(sleepBlend, 1.0, Math.min(1, dt * 5));
+    } else {
+      sleepBlend = lerp(sleepBlend, 0.0, Math.min(1, dt * 8));
+    }
 
-    if (!isGrounded) {
+    if (kickJoltTimer > 0) {
+      kickJoltTimer = Math.max(0, kickJoltTimer - dt);
+    }
+
+    // Update floating "Zzz" sprites while sleeping
+    const showZzz = sleepState === 'sleeping' && sleepBlend > 0.4;
+    zzzGroup.visible = showZzz;
+    if (showZzz) {
+      zzzSprites.forEach((z, idx) => {
+        const p = (idleTime * 0.48 + z.phase) % 1.0;
+        z.sprite.position.set(
+          Math.sin(idleTime * 1.6 + idx * 1.7) * 0.14 + p * 0.22,
+          p * 1.15,
+          Math.cos(idleTime * 1.2 + idx) * 0.08
+        );
+        const fadeIn = clamp(p / 0.18, 0, 1);
+        const fadeOut = clamp((1 - p) / 0.3, 0, 1);
+        z.sprite.material.opacity = fadeIn * fadeOut * 0.9 * sleepBlend;
+        const sc = 0.72 + p * 0.52;
+        const baseSize = idx === 0 ? 0.42 : idx === 1 ? 0.34 : 0.28;
+        z.sprite.scale.set(baseSize * sc, baseSize * sc, 1);
+      });
+    }
+
+    if (loaded && mixer && runAction) {
+      if (sleepBlend > 0.02) {
+        // Folded-leg resting pose while sleeping, smoothly blending back to planted standing pose
+        runAction.timeScale = 0.0;
+        runAction.time = lerp(runAction.time, SLEEP_LEG_TIME * sleepBlend, Math.min(1, dt * 7));
+        mixer.update(0.0);
+      } else if (!isGrounded) {
         runAction.timeScale = 0.9;
         mixer.update(dt);
       } else if (speedRatio < 0.05) {
@@ -697,11 +783,27 @@ export function createHorse(preset, x, z, rotY = 0) {
 
     // Subtle breeze & gallop sway on the flowing mane hair & layered tail
     const breeze = Math.sin(idleTime * (2.0 + speedRatio * 5.0) + idlePhaseOffset);
-    maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08);
-    tailGroup.rotation.z = Math.sin(idleTime * 1.65 + idlePhaseOffset) * (0.14 + speedRatio * 0.1);
-    tailGroup.rotation.x = lerp(tailGroup.rotation.x, speedRatio * 0.55, blend);
+    const activeFactor = 1.0 - sleepBlend * 0.85;
+    maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08) * activeFactor;
+    tailGroup.rotation.z = Math.sin(idleTime * 1.65 + idlePhaseOffset) * (0.14 + speedRatio * 0.1) * activeFactor;
+    tailGroup.rotation.x = lerp(tailGroup.rotation.x, speedRatio * 0.55 * activeFactor, blend);
 
-    if (!isGrounded) {
+    // Subtle startle jolt when gently kicked awake
+    const joltAmt = kickJoltTimer > 0 ? Math.sin((kickJoltTimer / 0.28) * Math.PI) : 0;
+
+    if (sleepBlend > 0.02) {
+      // Sitting / sleeping pose: belly lowered to sand, gentle resting tilt, slow deep breath
+      const s = sleepBlend;
+      const deepBreath = Math.sin(idleTime * 1.15 + idlePhaseOffset);
+      const standPush = sleepState === 'waking' ? Math.sin((1.0 - s) * Math.PI) * 0.18 : 0;
+      modelPivot.position.y = lerp(0, -0.96, s) + joltAmt * 0.07;
+      modelPivot.rotation.x = lerp(0, 0.16, s) - standPush - joltAmt * 0.09;
+      modelPivot.rotation.z = lerp(0, restSide * 0.22, s) + joltAmt * -restSide * 0.11;
+      modelPivot.scale.y = lerp(1.0, 0.84 + deepBreath * 0.032, s);
+      // Flatten & widen contact shadow while resting on ground
+      shadow.scale.set(1.06 + s * 0.36, 2.22 + s * 0.14, 1);
+      shadowMat.opacity = 0.32 + s * 0.14;
+    } else if (!isGrounded) {
       const ascend = clamp(velY / 8.0, -1, 1);
       modelPivot.rotation.x = lerp(modelPivot.rotation.x, -ascend * 0.24, blend);
       modelPivot.rotation.z = lerp(modelPivot.rotation.z, 0, blend);
@@ -736,20 +838,21 @@ export function createHorse(preset, x, z, rotY = 0) {
   }
 
   function updateIdleAI(dt, elapsed, corralBounds, otherHorses, getTerrainHeight) {
-    // Stay calmly standing on the ground in place — alternate grazing/eating, pawing & standing
     currentSpeed = 0;
-    idleModeTimer -= dt;
-    if (idleModeTimer <= 0) {
-      const r = Math.random();
-      if (r < 0.45) {
-        idleMode = 'graze';
-        idleModeTimer = 4.5 + Math.random() * 5.0;
-      } else if (r < 0.75) {
-        idleMode = 'paw';
-        idleModeTimer = 1.8 + Math.random() * 2.2;
-      } else {
-        idleMode = 'stand';
-        idleModeTimer = 3.0 + Math.random() * 4.0;
+    if (sleepState === 'awake') {
+      idleModeTimer -= dt;
+      if (idleModeTimer <= 0) {
+        const r = Math.random();
+        if (r < 0.45) {
+          idleMode = 'graze';
+          idleModeTimer = 4.5 + Math.random() * 5.0;
+        } else if (r < 0.75) {
+          idleMode = 'paw';
+          idleModeTimer = 1.8 + Math.random() * 2.2;
+        } else {
+          idleMode = 'stand';
+          idleModeTimer = 3.0 + Math.random() * 4.0;
+        }
       }
     }
 
@@ -757,6 +860,14 @@ export function createHorse(preset, x, z, rotY = 0) {
     const gy = getTerrainHeight(root.position.x, root.position.z);
     root.position.y = gy;
     updateAnimation(dt, 0, true, 0, elapsed);
+  }
+
+  function wakeUp() {
+    if (sleepState !== 'sleeping') return;
+    sleepState = 'waking';
+    wakeTimer = 0;
+    kickJoltTimer = 0.28;
+    zzzGroup.visible = false;
   }
 
   const api = {
@@ -778,6 +889,16 @@ export function createHorse(preset, x, z, rotY = 0) {
     set hasLeftCorral(v) {
       hasLeftCorral = v;
     },
+    get isSleeping() {
+      return sleepState === 'sleeping';
+    },
+    get isWaking() {
+      return sleepState === 'waking';
+    },
+    get sleepBlend() {
+      return sleepBlend;
+    },
+    wakeUp,
     updateAnimation,
     updateIdleAI,
     setShadowHeightOffset(heightAboveGround) {

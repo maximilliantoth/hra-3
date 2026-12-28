@@ -756,6 +756,7 @@ export function createOldShatterhandCharacter() {
   let landingStrength = 0;
   let baseModelY = 0;
   let mountBlend = 0;
+  let kickBlend = 0;
   let riderBones = null;
 
   function findBone(rootObj, candidates) {
@@ -929,7 +930,7 @@ export function createOldShatterhandCharacter() {
   const lerp = THREE.MathUtils.lerp;
   const clamp = THREE.MathUtils.clamp;
 
-  function updateAnimation(dt, speedRatio, isGrounded, velY = 0, isMounted = false, mountPhase = 0) {
+  function updateAnimation(dt, speedRatio, isGrounded, velY = 0, isMounted = false, mountPhase = 0, kickPhase = 0) {
     if (!loaded || !mixer || !actions || !model) return;
     bandanaTime += dt;
 
@@ -1022,12 +1023,19 @@ export function createOldShatterhandCharacter() {
 
     mixer.update(dt);
 
+    if (!isMounted && kickPhase > 0) {
+      const kTilt = Math.sin(kickPhase * Math.PI);
+      model.rotation.x = lerp(model.rotation.x, -kTilt * 0.08, Math.min(1, dt * 16));
+    }
+
     // Smoothly blend into realistic astride horseback riding pose using root-space directions
     // (guarantees legs hang DOWN around the horse barrel regardless of Mixamo bone axes)
     const targetMount = isMounted ? 1.0 : mountPhase;
     mountBlend = lerp(mountBlend, targetMount, Math.min(1, dt * 12));
-    if (riderBones && mountBlend > 0.005) {
-      const m = clamp(mountBlend, 0, 1);
+    const targetKick = !isMounted && kickPhase > 0 ? Math.sin(kickPhase * Math.PI) : 0;
+    kickBlend = lerp(kickBlend, targetKick, Math.min(1, dt * 18));
+
+    if (riderBones && (mountBlend > 0.005 || kickBlend > 0.005)) {
       root.updateMatrixWorld(true);
 
       const _p0 = new THREE.Vector3();
@@ -1062,20 +1070,31 @@ export function createOldShatterhandCharacter() {
         bone.updateMatrixWorld(true);
       }
 
-      const gallopLean = isMounted ? speedRatio * 0.2 : 0;
-      // Thighs go OUT around the horse barrel, DOWN toward the ground, slightly FORWARD
-      pointBoneToward(riderBones.leftUpLeg, riderBones.leftLeg, new THREE.Vector3(0.56, -0.74, 0.36), m);
-      pointBoneToward(riderBones.rightUpLeg, riderBones.rightLeg, new THREE.Vector3(-0.56, -0.74, 0.36), m);
+      if (mountBlend > 0.005) {
+        const m = clamp(mountBlend, 0, 1);
+        const gallopLean = isMounted ? speedRatio * 0.2 : 0;
+        // Thighs go OUT around the horse barrel, DOWN toward the ground, slightly FORWARD
+        pointBoneToward(riderBones.leftUpLeg, riderBones.leftLeg, new THREE.Vector3(0.56, -0.74, 0.36), m);
+        pointBoneToward(riderBones.rightUpLeg, riderBones.rightLeg, new THREE.Vector3(-0.56, -0.74, 0.36), m);
 
-      // Shins hang straight DOWN into the stirrups (never pointing up!)
-      pointBoneToward(riderBones.leftLeg, riderBones.leftFoot, new THREE.Vector3(0.1, -0.97, -0.18), m);
-      pointBoneToward(riderBones.rightLeg, riderBones.rightFoot, new THREE.Vector3(-0.1, -0.97, -0.18), m);
+        // Shins hang straight DOWN into the stirrups (never pointing up!)
+        pointBoneToward(riderBones.leftLeg, riderBones.leftFoot, new THREE.Vector3(0.1, -0.97, -0.18), m);
+        pointBoneToward(riderBones.rightLeg, riderBones.rightFoot, new THREE.Vector3(-0.1, -0.97, -0.18), m);
 
-      // Arms relax downward and forward holding the leather reins
-      pointBoneToward(riderBones.leftArm, riderBones.leftForeArm, new THREE.Vector3(0.18, -0.82, 0.54 + gallopLean), m);
-      pointBoneToward(riderBones.rightArm, riderBones.rightForeArm, new THREE.Vector3(-0.18, -0.82, 0.54 + gallopLean), m);
-      pointBoneToward(riderBones.leftForeArm, riderBones.leftHand, new THREE.Vector3(-0.14, -0.18, 0.97), m);
-      pointBoneToward(riderBones.rightForeArm, riderBones.rightHand, new THREE.Vector3(0.14, -0.18, 0.97), m);
+        // Arms relax downward and forward holding the leather reins
+        pointBoneToward(riderBones.leftArm, riderBones.leftForeArm, new THREE.Vector3(0.18, -0.82, 0.54 + gallopLean), m);
+        pointBoneToward(riderBones.rightArm, riderBones.rightForeArm, new THREE.Vector3(-0.18, -0.82, 0.54 + gallopLean), m);
+        pointBoneToward(riderBones.leftForeArm, riderBones.leftHand, new THREE.Vector3(-0.14, -0.18, 0.97), m);
+        pointBoneToward(riderBones.rightForeArm, riderBones.rightHand, new THREE.Vector3(0.14, -0.18, 0.97), m);
+      } else if (kickBlend > 0.005) {
+        // Gentle waking tap kick with right boot
+        const k = clamp(kickBlend, 0, 1);
+        pointBoneToward(riderBones.rightUpLeg, riderBones.rightLeg, new THREE.Vector3(-0.08, -0.72, 0.69), k);
+        pointBoneToward(riderBones.rightLeg, riderBones.rightFoot, new THREE.Vector3(-0.04, -0.76, 0.65), k);
+        pointBoneToward(riderBones.leftUpLeg, riderBones.leftLeg, new THREE.Vector3(0.06, -0.98, -0.12), k * 0.6);
+        pointBoneToward(riderBones.leftArm, riderBones.leftForeArm, new THREE.Vector3(0.32, -0.88, 0.34), k * 0.5);
+        pointBoneToward(riderBones.rightArm, riderBones.rightForeArm, new THREE.Vector3(-0.3, -0.86, 0.25), k * 0.5);
+      }
     }
   }
 

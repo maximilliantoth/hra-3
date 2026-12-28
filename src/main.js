@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=34';
+import { createOldShatterhandCharacter } from './character.js?v=35';
 import { createWesternTown } from './town.js?v=34';
 import { setTextureAnisotropy } from './textures.js?v=34';
-import { createHorse, HORSE_PRESETS } from './horse.js?v=34';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=35';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -132,9 +132,11 @@ const horses = [
 horses.forEach((h) => scene.add(h.root));
 
 // --- Riding & Mounting State ---
-let mountState = 'foot'; // 'foot' | 'mounting' | 'mounted' | 'dismounting'
+let mountState = 'foot'; // 'foot' | 'kicking' | 'waiting_wake' | 'mounting' | 'mounted' | 'dismounting'
 let activeHorse = null;
 let mountTimer = 0;
+let kickTriggeredWake = false;
+const KICK_DURATION = 0.48;
 const MOUNT_DURATION = 0.52;
 const DISMOUNT_DURATION = 0.46;
 const mountStartPos = new THREE.Vector3();
@@ -163,12 +165,19 @@ function tryToggleMount() {
     const target = findNearestMountableHorse(3.2);
     if (!target) return;
     activeHorse = target;
-    mountState = 'mounting';
-    mountTimer = 0;
-    mountStartPos.copy(playerPos);
-    activeHorse.getSeatWorldPosition(mountEndPos);
     playerVelY = 0;
     isGrounded = true;
+    mountTimer = 0;
+
+    if (target.isSleeping) {
+      // Gently kick sleeping horse awake, let it stand up, then auto-mount
+      mountState = 'kicking';
+      kickTriggeredWake = false;
+    } else {
+      mountState = 'mounting';
+      mountStartPos.copy(playerPos);
+      activeHorse.getSeatWorldPosition(mountEndPos);
+    }
   } else if (mountState === 'mounted' && horseGrounded) {
     mountState = 'dismounting';
     mountTimer = 0;
@@ -432,7 +441,58 @@ function animate() {
   let speedRatio = 0;
   let speedMode = 'Stojí';
 
-  if (mountState === 'mounting' && activeHorse) {
+  if (mountState === 'kicking' && activeHorse) {
+    mountTimer += dt;
+    const t = Math.min(1, mountTimer / KICK_DURATION);
+    const dx = activeHorse.root.position.x - playerPos.x;
+    const dz = activeHorse.root.position.z - playerPos.z;
+    const faceHorse = Math.atan2(dx, dz);
+    playerFacing = lerpAngle(playerFacing, faceHorse, Math.min(1, dt * 14));
+
+    const groundY = town.getTerrainHeight(playerPos.x, playerPos.z);
+    playerPos.y = THREE.MathUtils.lerp(playerPos.y, groundY, Math.min(1, dt * 14));
+
+    if (!kickTriggeredWake && t >= 0.42) {
+      kickTriggeredWake = true;
+      activeHorse.wakeUp();
+      spawnDust(
+        (playerPos.x + activeHorse.root.position.x) * 0.5,
+        groundY,
+        (playerPos.z + activeHorse.root.position.z) * 0.5
+      );
+      spawnDust(activeHorse.root.position.x, groundY, activeHorse.root.position.z);
+    }
+
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(0);
+    playerChar.updateAnimation(dt, 0, true, 0, false, 0, t);
+
+    if (t >= 1) {
+      mountState = 'waiting_wake';
+      mountTimer = 0;
+    }
+  } else if (mountState === 'waiting_wake' && activeHorse) {
+    mountTimer += dt;
+    const dx = activeHorse.root.position.x - playerPos.x;
+    const dz = activeHorse.root.position.z - playerPos.z;
+    playerFacing = lerpAngle(playerFacing, Math.atan2(dx, dz), Math.min(1, dt * 10));
+
+    const groundY = town.getTerrainHeight(playerPos.x, playerPos.z);
+    playerPos.y = THREE.MathUtils.lerp(playerPos.y, groundY, Math.min(1, dt * 14));
+
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(0);
+    playerChar.updateAnimation(dt, 0, true, 0, false, 0, 0);
+
+    if (!activeHorse.isWaking && !activeHorse.isSleeping) {
+      mountState = 'mounting';
+      mountTimer = 0;
+      mountStartPos.copy(playerPos);
+      activeHorse.getSeatWorldPosition(mountEndPos);
+    }
+  } else if (mountState === 'mounting' && activeHorse) {
     mountTimer += dt;
     const t = Math.min(1, mountTimer / MOUNT_DURATION);
     const smoothT = t * t * (3 - 2 * t);
@@ -644,7 +704,12 @@ function animate() {
   for (let i = 0; i < horses.length; i++) {
     const h = horses[i];
     if (h === activeHorse && mountState !== 'foot') {
-      if (mountState === 'mounting' || mountState === 'dismounting') {
+      if (
+        mountState === 'kicking' ||
+        mountState === 'waiting_wake' ||
+        mountState === 'mounting' ||
+        mountState === 'dismounting'
+      ) {
         h.updateAnimation(dt, 0, true, 0, elapsed);
       }
       continue;
@@ -660,7 +725,11 @@ function animate() {
     } else if (mountState === 'foot') {
       nearestHorse = findNearestMountableHorse(3.2);
       if (nearestHorse) {
-        mountPromptEl.innerHTML = `<kbd>E</kbd> Nasadnúť · ${nearestHorse.name}`;
+        if (nearestHorse.isSleeping) {
+          mountPromptEl.innerHTML = `<kbd>E</kbd> Zobudiť a nasadnúť · ${nearestHorse.name}`;
+        } else {
+          mountPromptEl.innerHTML = `<kbd>E</kbd> Nasadnúť · ${nearestHorse.name}`;
+        }
         mountPromptEl.classList.remove('hidden');
       } else {
         mountPromptEl.classList.add('hidden');
