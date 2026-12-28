@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=32';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=33';
 
 // Deterministic PRNG
 function mulberry32(seed) {
@@ -145,42 +145,51 @@ function applyProjectedHorseUVs(geometry) {
 
 export const HORSE_PRESETS = [
   {
-    id: 'bay',
-    name: 'Hnedák',
-    coatHex: '#a85c32',
-    accentHex: '#6b361a',
-    highlightHex: '#e6a674',
-    saddleHex: '#4b2a16',
+    id: 'white',
+    name: 'Biely',
+    coatHex: '#e8e2d8',
+    accentHex: '#b9b1a5',
+    highlightHex: '#fcf9f4',
+    saddleHex: '#59321b',
     blanketHex: '#8d2f23',
-    topSpeed: 15.0,
-    jumpPower: 8.8,
+    roughness: 0.62,
+    metalness: 0.03,
+    envMapIntensity: 1.25,
+    topSpeed: 15.2,
+    jumpPower: 8.9,
     scale: 1.0,
     seed: 101,
   },
   {
-    id: 'palomino',
-    name: 'Plavák',
-    coatHex: '#dfb36c',
-    accentHex: '#a67a3a',
-    highlightHex: '#fff0d2',
-    saddleHex: '#693d1f',
-    blanketHex: '#2f6b6c',
-    topSpeed: 15.6,
-    jumpPower: 9.0,
-    scale: 0.99,
+    id: 'black',
+    name: 'Čierny',
+    coatHex: '#35302d',
+    accentHex: '#1f1b19',
+    highlightHex: '#7d736b',
+    saddleHex: '#592919',
+    blanketHex: '#c7953e',
+    roughness: 0.46,
+    metalness: 0.09,
+    envMapIntensity: 1.55,
+    topSpeed: 16.2,
+    jumpPower: 9.2,
+    scale: 1.03,
     seed: 202,
   },
   {
-    id: 'darkbrown',
-    name: 'Tmavák',
-    coatHex: '#73482d',
-    accentHex: '#4a2b18',
-    highlightHex: '#b8825a',
-    saddleHex: '#592919',
-    blanketHex: '#c7953e',
-    topSpeed: 16.4,
-    jumpPower: 9.3,
-    scale: 1.04,
+    id: 'brown',
+    name: 'Hnedý',
+    coatHex: '#8f4c28',
+    accentHex: '#572b14',
+    highlightHex: '#da9464',
+    saddleHex: '#4b2a16',
+    blanketHex: '#2f6b6c',
+    roughness: 0.58,
+    metalness: 0.04,
+    envMapIntensity: 1.3,
+    topSpeed: 15.6,
+    jumpPower: 9.0,
+    scale: 1.01,
     seed: 303,
   },
 ];
@@ -315,11 +324,12 @@ export function createHorse(preset, x, z, rotY = 0) {
   const coatMat = new THREE.MeshStandardMaterial({
     map: coatPBR.map,
     bumpMap: coatPBR.bumpMap,
-    bumpScale: 0.045,
+    bumpScale: 0.038,
     roughnessMap: coatPBR.roughnessMap,
-    roughness: 0.68,
-    metalness: 0.03,
-    envMapIntensity: 1.25,
+    roughness: preset.roughness ?? 0.62,
+    metalness: preset.metalness ?? 0.04,
+    envMapIntensity: preset.envMapIntensity ?? 1.3,
+    flatShading: false,
     vertexColors: false,
   });
 
@@ -382,6 +392,7 @@ export function createHorse(preset, x, z, rotY = 0) {
         if (node.isMesh) {
           node.geometry = node.geometry.clone();
           applyProjectedHorseUVs(node.geometry);
+          node.geometry.computeVertexNormals();
           node.material = coatMat;
           node.castShadow = true;
           node.receiveShadow = true;
