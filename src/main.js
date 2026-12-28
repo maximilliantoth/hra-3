@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=8';
-import { createWesternTown } from './town.js?v=8';
+import { createOldShatterhandCharacter } from './character.js?v=9';
+import { createWesternTown } from './town.js?v=9';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
