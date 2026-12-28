@@ -1168,10 +1168,37 @@ export function createWesternTown() {
     registerWarmWindow,
   };
 
-  // --- Unified World Height Function: Vast Desert Basin + Massive Mountain Ring + North Valley Pass ---
+  // --- Unified World Height Function: Vast Desert Basin + Massive Mountain Ring + Narrow North Valley Pass ---
   function smoothstep(edge0, edge1, x) {
     const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
     return t * t * (3 - 2 * t);
+  }
+
+  function getValleyPassCenterX(wz) {
+    return Math.sin((wz + 300) * 0.011) * 14;
+  }
+
+  function getValleyGrassFactor(wx, wz) {
+    if (wz > -145) return 0;
+    const passCenterX = getValleyPassCenterX(wz);
+    const dxPass = Math.abs(wx - passCenterX);
+
+    // Gradual transition from dry desert sand into green valley grass heading north
+    const northProg = smoothstep(-155, -335, wz);
+    if (northProg <= 0.001) return 0;
+
+    // Keep grass tightly hugged inside the narrow canyon, opening gently past the mountain ring
+    const pastRing = smoothstep(-375, -470, wz);
+    const halfInner = THREE.MathUtils.lerp(11.5, 22, pastRing);
+    const halfOuter = THREE.MathUtils.lerp(34, 68, pastRing);
+    const lateral = 1 - smoothstep(halfInner, halfOuter, dxPass);
+    if (lateral <= 0.001) return 0;
+
+    // Organic patchy edge so desert transitions naturally into grass
+    const edgeNoise =
+      Math.sin(wx * 0.085 + wz * 0.065) * 0.14 +
+      Math.cos(wx * 0.042 - wz * 0.052) * 0.10;
+    return THREE.MathUtils.clamp((northProg + edgeNoise * northProg * 1.15) * lateral, 0, 1);
   }
 
   function sampleTerrainY(wx, wz) {
@@ -1203,12 +1230,12 @@ export function createWesternTown() {
       mtnH += terrace;
     }
 
-    // 3. Open northern valley / canyon pass straight through the mountains to the other side
+    // 3. Narrow winding northern valley / canyon pass through the mountains
     if (wz < -170 && mtnH > 0) {
-      const passCenterX = Math.sin((wz + 300) * 0.011) * 16;
+      const passCenterX = getValleyPassCenterX(wz);
       const dxPass = Math.abs(wx - passCenterX);
-      const northFade = smoothstep(-170, -245, wz);
-      const wallFactor = smoothstep(26, 88, dxPass);
+      const northFade = smoothstep(-170, -238, wz);
+      const wallFactor = smoothstep(9.5, 42, dxPass);
       const carve = THREE.MathUtils.lerp(1, wallFactor, northFade);
       mtnH *= carve;
     }
@@ -1222,7 +1249,7 @@ export function createWesternTown() {
   sandPBR.normalMap.repeat.set(36, 36);
   sandPBR.roughnessMap.repeat.set(36, 36);
 
-  const terrainGeo = new THREE.PlaneGeometry(1280, 1280, 180, 180);
+  const terrainGeo = new THREE.PlaneGeometry(1280, 1280, 256, 256);
   terrainGeo.rotateX(-Math.PI / 2);
 
   const posAttr = terrainGeo.attributes.position;
@@ -1234,6 +1261,7 @@ export function createWesternTown() {
   terrainGeo.computeVertexNormals();
 
   // Slope & elevation vertex colors: golden sand -> ochre talus -> reddish cliff rock -> sunlit ridges
+  // plus gradual green meadow grass emerging inside the narrow northern valley pass
   const normAttr = terrainGeo.attributes.normal;
   const terrainColors = new Float32Array(posAttr.count * 3);
   const colSand = new THREE.Color(0xf2e2c8);
@@ -1241,10 +1269,16 @@ export function createWesternTown() {
   const colRock = new THREE.Color(0x9a5c3f);
   const colDarkCliff = new THREE.Color(0x73422f);
   const colRidge = new THREE.Color(0xb88b6d);
+  const colDryGrass = new THREE.Color(0xb2b85c);
+  const colGreenGrass = new THREE.Color(0x469c3c);
+  const colLushGrass = new THREE.Color(0x2d8030);
   const tmpTerrainCol = new THREE.Color();
+  const tmpGrassCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
     const y = posAttr.getY(i);
+    const vz = posAttr.getZ(i);
     const ny = normAttr.getY(i);
     const slope = THREE.MathUtils.clamp((1 - ny) * 2.8, 0, 1);
 
@@ -1261,6 +1295,22 @@ export function createWesternTown() {
     }
     if (y > 72) {
       tmpTerrainCol.lerp(colRidge, smoothstep(72, 118, y) * 0.5);
+    }
+
+    // Gradual desert -> dry olive -> green meadow grass inside the narrow northern valley
+    const rawGrass = getValleyGrassFactor(vx, vz);
+    if (rawGrass > 0.001) {
+      const slopeFade = 1 - smoothstep(0.24, 0.65, slope);
+      const elevFade = 1 - smoothstep(14, 34, y);
+      const gMix = rawGrass * slopeFade * elevFade;
+      if (gMix > 0.001) {
+        if (rawGrass < 0.5) {
+          tmpGrassCol.copy(colDryGrass).lerp(colGreenGrass, rawGrass * 2.0);
+        } else {
+          tmpGrassCol.copy(colGreenGrass).lerp(colLushGrass, (rawGrass - 0.5) * 2.0);
+        }
+        tmpTerrainCol.lerp(tmpGrassCol, smoothstep(0.0, 0.92, gMix));
+      }
     }
 
     terrainColors[i * 3] = tmpTerrainCol.r;
@@ -2031,6 +2081,7 @@ export function createWesternTown() {
       { x: 0, z: 10, w: 92, d: 12.5 },
     ],
     oasis: null,
+    getValleyGrassFactor,
   };
   mapData.buildings.push({
     name: 'Drevený Kostolík',
@@ -2476,6 +2527,49 @@ export function createWesternTown() {
   grassMesh.instanceMatrix.needsUpdate = true;
   if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
   group.add(grassMesh);
+
+  // 7b. Instanced Valley Green Grass Tufts (gradually thicker & lusher heading north into the narrow valley)
+  const valleyGrassMax = 1400;
+  const valleyGrassMesh = new THREE.InstancedMesh(grassGeo, grassMat, valleyGrassMax);
+  valleyGrassMesh.receiveShadow = true;
+  let vgCount = 0;
+  const dryTuftCol = new THREE.Color(0x9ea84a);
+  const lushTuftCol = new THREE.Color(0x3a8730);
+  for (let i = 0; i < 3600 && vgCount < valleyGrassMax; i++) {
+    const vz = -158 - iRand() * 355;
+    const passX = getValleyPassCenterX(vz);
+    const pastRing = smoothstep(-375, -470, vz);
+    const spread = THREE.MathUtils.lerp(28, 58, pastRing);
+    const vx = passX + (iRand() - 0.5) * 2 * spread;
+
+    const gFactor = getValleyGrassFactor(vx, vz);
+    if (gFactor < 0.08) continue;
+    // Gradually increase tuft density from the desert mouth into the green valley
+    if (iRand() > gFactor * 0.95) continue;
+
+    const vy = sampleTerrainY(vx, vz);
+    // Keep grass off steep rocky canyon walls
+    const slopeEst = Math.hypot(
+      sampleTerrainY(vx + 1.5, vz) - sampleTerrainY(vx - 1.5, vz),
+      sampleTerrainY(vx, vz + 1.5) - sampleTerrainY(vx, vz - 1.5)
+    ) / 3.0;
+    if (slopeEst > 0.42 || vy > 16) continue;
+
+    const gsc = (0.62 + gFactor * 0.65) * (0.78 + iRand() * 0.62);
+    dummy.position.set(vx, vy - 0.02, vz);
+    dummy.rotation.set((iRand() - 0.5) * 0.16, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.16);
+    dummy.scale.set(gsc * (0.95 + iRand() * 0.25), gsc * (0.85 + gFactor * 0.35 + iRand() * 0.3), gsc * (0.95 + iRand() * 0.25));
+    dummy.updateMatrix();
+    valleyGrassMesh.setMatrixAt(vgCount, dummy.matrix);
+
+    instColor.copy(dryTuftCol).lerp(lushTuftCol, THREE.MathUtils.clamp(gFactor * 1.15 + (iRand() - 0.5) * 0.2, 0, 1));
+    valleyGrassMesh.setColorAt(vgCount, instColor);
+    vgCount++;
+  }
+  valleyGrassMesh.count = vgCount;
+  valleyGrassMesh.instanceMatrix.needsUpdate = true;
+  if (valleyGrassMesh.instanceColor) valleyGrassMesh.instanceColor.needsUpdate = true;
+  group.add(valleyGrassMesh);
 
   // 8. Instanced Layered Desert Yucca / Agave Rosettes (240 plants * 12 blades in 1 draw call)
   const agaveParts = [];
