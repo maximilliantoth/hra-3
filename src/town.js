@@ -10,7 +10,7 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=16';
+} from './textures.js?v=17';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {
