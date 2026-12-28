@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=30';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=31';
 
 // Deterministic PRNG
 function mulberry32(seed) {
@@ -377,6 +377,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       const cloned = gltf.scene.clone(true);
 
       // Clone geometry per horse, project clean UVs, and apply high-detail PBR coat
+      let primaryMesh = null;
       cloned.traverse((node) => {
         if (node.isMesh) {
           node.geometry = node.geometry.clone();
@@ -385,27 +386,72 @@ export function createHorse(preset, x, z, rotY = 0) {
           node.castShadow = true;
           node.receiveShadow = true;
           node.frustumCulled = false;
+          if (!primaryMesh) primaryMesh = node;
         }
       });
 
-      // Normalize Horse.glb to a bold, imposing realistic size (~3.25m total head height, hooves at y=0)
-      cloned.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(cloned);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
+      // Measure REAL standing bounds directly from raw vertex positions (ignoring inflated morph bounds!)
+      let minX = Infinity, maxX = -Infinity;
+      let minY = Infinity, maxY = -Infinity;
+      let minZ = Infinity, maxZ = -Infinity;
+      if (primaryMesh && primaryMesh.geometry.attributes.position) {
+        const pos = primaryMesh.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const y = pos.getY(i);
+          const z = pos.getZ(i);
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+      }
 
-      const targetHeight = 3.25;
-      const normScale = size.y > 0.001 ? targetHeight / size.y : 0.011;
+      const rawW = maxX - minX;
+      const rawH = maxY - minY;
+      const rawL = maxZ - minZ;
+      const rawCX = (minX + maxX) * 0.5;
+      const rawCZ = (minZ + maxZ) * 0.5;
+
+      // Also sample exact spine/back height in the middle of the torso so the saddle sits flush
+      let backMaxY = minY + rawH * 0.65;
+      if (primaryMesh && primaryMesh.geometry.attributes.position && isFinite(rawL) && rawL > 0.001) {
+        const pos = primaryMesh.geometry.attributes.position;
+        let foundBack = -Infinity;
+        for (let i = 0; i < pos.count; i++) {
+          const z = pos.getZ(i);
+          if (Math.abs(z - rawCZ) < rawL * 0.12) {
+            const y = pos.getY(i);
+            if (y > foundBack) foundBack = y;
+          }
+        }
+        if (isFinite(foundBack) && foundBack > minY) backMaxY = foundBack;
+      }
+
+      // Remove any nested scale on the mesh inside gltf.scene and normalize cleanly
+      // Target: horse head/ears reach ~3.1m (back/withers ~2.0m — clearly taller than the 1.8m cowboy!)
+      const targetHeight = 3.1;
+      const normScale = isFinite(rawH) && rawH > 0.001 ? targetHeight / rawH : 0.015;
+
+      if (primaryMesh) {
+        primaryMesh.position.set(-rawCX, -minY, -rawCZ);
+        primaryMesh.rotation.set(0, 0, 0);
+        primaryMesh.scale.setScalar(1);
+      }
+      cloned.position.set(0, 0, 0);
+      cloned.rotation.set(0, 0, 0);
       cloned.scale.setScalar(normScale);
-      cloned.position.set(
-        -center.x * normScale,
-        -box.min.y * normScale,
-        -center.z * normScale
-      );
-
       modelPivot.add(cloned);
+
+      // Snap saddle & rider seat anchor directly to the measured spine height
+      const actualBackY = (backMaxY - minY) * normScale;
+      const actualWidth = Math.max(0.65, rawW * normScale);
+      const saddleScale = THREE.MathUtils.clamp(actualWidth * 1.65, 1.15, 1.55);
+      saddleGroup.scale.setScalar(saddleScale);
+      saddleGroup.position.set(0, actualBackY - 0.04, 0);
+      seatAnchor.position.set(0, actualBackY + 0.14 * saddleScale, -0.02);
 
       if (gltf.animations && gltf.animations.length > 0) {
         mixer = new THREE.AnimationMixer(cloned);
