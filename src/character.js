@@ -6,7 +6,7 @@ import {
   createLeatherPBR,
   createMetalPBR,
   createWoodPlankPBR,
-} from './textures.js?v=26';
+} from './textures.js?v=27';
 
 function makeFabricMaterial(pbr, { sheenHex = 0xeed9be, ...extra } = {}) {
   return new THREE.MeshPhysicalMaterial({

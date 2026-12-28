@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=26';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=27';
 
 // Deterministic PRNG
 function mulberry32(seed) {
@@ -162,39 +162,39 @@ export const HORSE_PRESETS = [
   {
     id: 'bay',
     name: 'Hnedák',
-    coatHex: '#733b1e',
-    accentHex: '#3b1e0f',
-    sheenHex: '#c88354',
+    coatHex: '#9e5730',
+    accentHex: '#6e391c',
+    sheenHex: '#e6a473',
     saddleHex: '#4b2a16',
     blanketHex: '#8d2f23',
-    topSpeed: 14.5,
-    jumpPower: 8.6,
+    topSpeed: 15.0,
+    jumpPower: 8.8,
     scale: 1.0,
     seed: 101,
   },
   {
     id: 'palomino',
     name: 'Plavák',
-    coatHex: '#d1a45c',
-    accentHex: '#9c7238',
-    sheenHex: '#f5dfc0',
+    coatHex: '#e0b872',
+    accentHex: '#b88c4b',
+    sheenHex: '#fff0d6',
     saddleHex: '#693d1f',
     blanketHex: '#2f6b6c',
-    topSpeed: 15.2,
-    jumpPower: 8.9,
-    scale: 0.98,
+    topSpeed: 15.6,
+    jumpPower: 9.0,
+    scale: 0.99,
     seed: 202,
   },
   {
     id: 'black',
-    name: 'Vraník',
-    coatHex: '#231f1d',
-    accentHex: '#12100f',
-    sheenHex: '#59514a',
+    name: 'Tmavák',
+    coatHex: '#54463d',
+    accentHex: '#3b302a',
+    sheenHex: '#9e8b7d',
     saddleHex: '#592919',
     blanketHex: '#c7953e',
-    topSpeed: 16.0,
-    jumpPower: 9.2,
+    topSpeed: 16.4,
+    jumpPower: 9.3,
     scale: 1.04,
     seed: 303,
   },
@@ -317,7 +317,7 @@ export function createHorse(preset, x, z, rotY = 0) {
   });
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(0.68, 1.42, 1);
+  shadow.scale.set(0.84, 1.76, 1);
   shadow.position.y = 0.018;
   root.add(shadow);
 
@@ -330,15 +330,16 @@ export function createHorse(preset, x, z, rotY = 0) {
   const coatMat = new THREE.MeshPhysicalMaterial({
     map: coatPBR.map,
     normalMap: coatPBR.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.7, 0.7),
     roughnessMap: coatPBR.roughnessMap,
-    roughness: 0.72,
-    metalness: 0.04,
-    sheen: 0.55,
-    sheenRoughness: 0.52,
+    roughness: 0.66,
+    metalness: 0.03,
+    envMapIntensity: 1.15,
+    sheen: 0.6,
+    sheenRoughness: 0.5,
     sheenColor: new THREE.Color(preset.sheenHex),
-    clearcoat: 0.16,
-    clearcoatRoughness: 0.48,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.45,
     vertexColors: false,
   });
 
@@ -369,14 +370,15 @@ export function createHorse(preset, x, z, rotY = 0) {
     roughness: 1.0,
   });
 
-  // Fitted saddle perched at natural back height (~1.42m)
+  // Fitted saddle perched at natural back height for the larger horse
   const saddleGroup = buildWesternSaddle(saddleMat, blanketMat, metalMat);
-  saddleGroup.position.set(0, 1.4, -0.02);
+  saddleGroup.scale.setScalar(1.16);
+  saddleGroup.position.set(0, 1.72, -0.02);
   modelPivot.add(saddleGroup);
 
   // Anchor where rider's hips sit directly on the saddle seat
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(0, 1.54, -0.03);
+  seatAnchor.position.set(0, 1.88, -0.03);
   modelPivot.add(seatAnchor);
 
   // Animation state
@@ -413,7 +415,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       box.getSize(size);
       box.getCenter(center);
 
-      const targetHeight = 2.05;
+      const targetHeight = 2.55;
       const normScale = size.y > 0.001 ? targetHeight / size.y : 0.011;
       cloned.scale.setScalar(normScale);
       cloned.position.set(
@@ -446,13 +448,13 @@ export function createHorse(preset, x, z, rotY = 0) {
 
     if (loaded && mixer && runAction) {
       if (!isGrounded) {
-        runAction.timeScale = 0.45;
+        runAction.timeScale = 0.9;
       } else if (speedRatio < 0.05) {
         runAction.timeScale = 0.0;
       } else if (speedRatio < 0.52) {
-        runAction.timeScale = lerp(runAction.timeScale, 0.55 + speedRatio * 0.75, blend);
+        runAction.timeScale = lerp(runAction.timeScale, 1.15 + speedRatio * 0.9, blend);
       } else {
-        runAction.timeScale = lerp(runAction.timeScale, 1.0 + speedRatio * 0.85, blend);
+        runAction.timeScale = lerp(runAction.timeScale, 1.65 + speedRatio * 0.95, blend);
       }
       mixer.update(dt);
     }
@@ -522,10 +524,10 @@ export function createHorse(preset, x, z, rotY = 0) {
         facing += diff * Math.min(1, dt * 3.0);
         root.rotation.y = facing;
 
-        const walkSpeed = 1.6;
+        const walkSpeed = 2.4;
         root.position.x += (dx / dist) * walkSpeed * dt;
         root.position.z += (dz / dist) * walkSpeed * dt;
-        currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0.3, Math.min(1, dt * 5));
+        currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0.42, Math.min(1, dt * 6));
       }
     }
 
@@ -557,7 +559,7 @@ export function createHorse(preset, x, z, rotY = 0) {
     updateIdleAI,
     setShadowHeightOffset(heightAboveGround) {
       const s = THREE.MathUtils.clamp(1 - heightAboveGround * 0.2, 0.45, 1);
-      shadow.scale.set(0.68 * s, 1.42 * s, 1);
+      shadow.scale.set(0.84 * s, 1.76 * s, 1);
       shadow.position.y = -heightAboveGround + 0.018;
       shadowMat.opacity = 0.32 * s;
     },
