@@ -13,6 +13,11 @@ function mulberry32(seed) {
   };
 }
 
+function smoothstep(edge0, edge1, x) {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 // High-detail 512x512 PBR horse coat texture set (albedo + bump + roughness)
 function createHorseCoatPBR(baseHex, accentHex, highlightHex, seed = 1) {
   const size = 512;
@@ -44,10 +49,11 @@ function createHorseCoatPBR(baseHex, accentHex, highlightHex, seed = 1) {
   rCtx.fillStyle = '#9c9c9c';
   rCtx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 140; i++) {
+  // Subtle organic coat dapples
+  for (let i = 0; i < 150; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 8 + rand() * 22;
+    const r = 8 + rand() * 24;
     const bright = rand() > 0.45;
     const cg = cCtx.createRadialGradient(x, y, 0, x, y, r);
     cg.addColorStop(0, bright ? 'rgba(255,240,215,0.2)' : 'rgba(18,9,4,0.22)');
@@ -56,6 +62,7 @@ function createHorseCoatPBR(baseHex, accentHex, highlightHex, seed = 1) {
     cCtx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
+  // Fine directional hair strands
   for (let i = 0; i < 16000; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -112,7 +119,7 @@ export const HORSE_PRESETS = [
     maneHex: '#cfc6b8',
     saddleHex: '#59321b',
     blanketHex: '#8d2f23',
-    roughness: 0.64,
+    roughness: 0.62,
     metalness: 0.02,
     envMapIntensity: 1.25,
     topSpeed: 15.2,
@@ -129,7 +136,7 @@ export const HORSE_PRESETS = [
     maneHex: '#191614',
     saddleHex: '#592919',
     blanketHex: '#c7953e',
-    roughness: 0.5,
+    roughness: 0.48,
     metalness: 0.08,
     envMapIntensity: 1.5,
     topSpeed: 16.2,
@@ -146,7 +153,7 @@ export const HORSE_PRESETS = [
     maneHex: '#2b1b12',
     saddleHex: '#4b2a16',
     blanketHex: '#2f6b6c',
-    roughness: 0.6,
+    roughness: 0.58,
     metalness: 0.03,
     envMapIntensity: 1.3,
     topSpeed: 15.6,
@@ -155,6 +162,219 @@ export const HORSE_PRESETS = [
     seed: 303,
   },
 ];
+
+// Build ONE continuous, seamless lofted geometry for rump -> barrel -> chest -> neck -> head -> muzzle
+// Skinned to bones: [0: bodyBone, 1: neckBone, 2: headBone]
+function buildSeamlessBodyGeometry(radialSegs = 24, lengthSegs = 54) {
+  // Anatomical control stations along spine from tail dock (t=0) to muzzle tip (t=1)
+  const stations = [
+    { z: -0.92, y: 0.06, rx: 0.04, ryT: 0.04, ryB: 0.04, dark: 0.0 },
+    { z: -0.82, y: 0.10, rx: 0.22, ryT: 0.20, ryB: 0.21, dark: 0.0 },
+    { z: -0.58, y: 0.07, rx: 0.35, ryT: 0.32, ryB: 0.33, dark: 0.0 }, // hindquarters / croup
+    { z: -0.32, y: 0.02, rx: 0.31, ryT: 0.24, ryB: 0.31, dark: 0.0 }, // loin
+    { z:  0.00, y: -0.02, rx: 0.33, ryT: 0.23, ryB: 0.35, dark: 0.0 }, // deep barrel
+    { z:  0.34, y: 0.02, rx: 0.31, ryT: 0.28, ryB: 0.35, dark: 0.0 }, // girth / heart
+    { z:  0.58, y: 0.09, rx: 0.30, ryT: 0.33, ryB: 0.33, dark: 0.0 }, // withers / broad chest
+    { z:  0.78, y: 0.28, rx: 0.22, ryT: 0.26, ryB: 0.24, dark: 0.0 }, // neck base
+    { z:  0.92, y: 0.58, rx: 0.165, ryT: 0.20, ryB: 0.19, dark: 0.0 }, // mid neck
+    { z:  1.05, y: 0.88, rx: 0.13, ryT: 0.15, ryB: 0.14, dark: 0.0 }, // throatlatch
+    { z:  1.18, y: 0.99, rx: 0.15, ryT: 0.155, ryB: 0.145, dark: 0.0 }, // poll / cheek
+    { z:  1.32, y: 0.90, rx: 0.125, ryT: 0.125, ryB: 0.13, dark: 0.08 }, // jaw / forehead
+    { z:  1.47, y: 0.78, rx: 0.088, ryT: 0.09, ryB: 0.088, dark: 0.32 }, // nose bridge
+    { z:  1.61, y: 0.67, rx: 0.072, ryT: 0.072, ryB: 0.072, dark: 0.78 }, // soft muzzle
+    { z:  1.68, y: 0.62, rx: 0.025, ryT: 0.025, ryB: 0.025, dark: 0.88 }, // muzzle tip cap
+  ];
+
+  const posCurve = new THREE.CatmullRomCurve3(
+    stations.map((s) => new THREE.Vector3(0, s.y, s.z))
+  );
+  const rxCurve = new THREE.CatmullRomCurve3(stations.map((s, i) => new THREE.Vector3(i / (stations.length - 1), s.rx, 0)));
+  const ryTCurve = new THREE.CatmullRomCurve3(stations.map((s, i) => new THREE.Vector3(i / (stations.length - 1), s.ryT, 0)));
+  const ryBCurve = new THREE.CatmullRomCurve3(stations.map((s, i) => new THREE.Vector3(i / (stations.length - 1), s.ryB, 0)));
+  const darkCurve = new THREE.CatmullRomCurve3(stations.map((s, i) => new THREE.Vector3(i / (stations.length - 1), s.dark, 0)));
+
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const skinIndices = [];
+  const skinWeights = [];
+  const indices = [];
+
+  const up = new THREE.Vector3(0, 1, 0);
+  const tmpRight = new THREE.Vector3(1, 0, 0);
+  const tmpUp = new THREE.Vector3();
+
+  for (let i = 0; i <= lengthSegs; i++) {
+    const t = i / lengthSegs;
+    const center = posCurve.getPoint(t);
+    const tangent = posCurve.getTangent(t).normalize();
+
+    // Stable perpendicular frame so rings never twist across the neck/head curve
+    tmpUp.crossVectors(tangent, tmpRight).normalize();
+    // Ensure tmpUp points generally upward/outward consistently
+    if (tmpUp.dot(up) < 0 && t < 0.72) {
+      tmpUp.negate();
+    }
+
+    const rx = Math.max(0.012, rxCurve.getPoint(t).y);
+    const ryT = Math.max(0.012, ryTCurve.getPoint(t).y);
+    const ryB = Math.max(0.012, ryBCurve.getPoint(t).y);
+    const muzzleShade = THREE.MathUtils.clamp(darkCurve.getPoint(t).y, 0, 1);
+
+    // Smooth skin weights along spine: 0 = bodyBone, 1 = neckBone, 2 = headBone
+    let wBody = 1;
+    let wNeck = 0;
+    let wHead = 0;
+    if (t > 0.44 && t <= 0.62) {
+      const k = smoothstep(0.44, 0.62, t);
+      wBody = 1 - k;
+      wNeck = k;
+    } else if (t > 0.62 && t <= 0.70) {
+      wBody = 0;
+      wNeck = 1;
+    } else if (t > 0.70 && t <= 0.80) {
+      const k = smoothstep(0.70, 0.80, t);
+      wBody = 0;
+      wNeck = 1 - k;
+      wHead = k;
+    } else if (t > 0.80) {
+      wBody = 0;
+      wNeck = 0;
+      wHead = 1;
+    }
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const u = j / radialSegs;
+      const angle = u * Math.PI * 2;
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      const ry = sa >= 0 ? ryT : ryB;
+
+      // Slight muscular cheek/chest fullness
+      const vx = center.x + tmpRight.x * ca * rx;
+      const vy = center.y + tmpUp.y * sa * ry;
+      const vz = center.z + tmpUp.z * sa * ry;
+      positions.push(vx, vy, vz);
+      uvs.push(u * 2.0, t * 3.0);
+
+      // Soft ambient shading under belly + darker muzzle tip
+      const bellyAO = THREE.MathUtils.lerp(0.84, 1.04, (sa + 1) * 0.5);
+      const mz = 1.0 - muzzleShade * 0.42;
+      colors.push(bellyAO * mz, bellyAO * mz * (1 - muzzleShade * 0.03), bellyAO * mz * (1 - muzzleShade * 0.05));
+
+      skinIndices.push(0, 1, 2, 0);
+      skinWeights.push(wBody, wNeck, wHead, 0);
+    }
+  }
+
+  const ringStride = radialSegs + 1;
+  for (let i = 0; i < lengthSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * ringStride + j;
+      const b = a + ringStride;
+      const c = b + 1;
+      const d = a + 1;
+      indices.push(a, d, b);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Build ONE continuous, seamless lofted mesh for a single articulated leg
+// (blended inside the shoulder/hip down through knee/hock, fetlock, pastern, and flared dark hoof)
+// Skinned to bones: [0: upperBone, 1: lowerBone]
+function buildSeamlessLegGeometry({ xOffset, yTopWorld, zOffset, upperLen, lowerLen, hoofH, isBack }) {
+  const radialSegs = 14;
+  const heightSegs = 26;
+  const totalBottom = -(upperLen + lowerLen + hoofH);
+
+  // Profile radii in leg-local Y from top (y = +0.20 nestled inside torso) down to sole (totalBottom)
+  const profile = [
+    { y: 0.22, rx: isBack ? 0.14 : 0.125, rz: isBack ? 0.18 : 0.145, dz: 0.0, dark: 0.0 },
+    { y: 0.04, rx: isBack ? 0.145 : 0.12, rz: isBack ? 0.19 : 0.15, dz: 0.0, dark: 0.0 },
+    { y: -upperLen * 0.45, rx: isBack ? 0.105 : 0.09, rz: isBack ? 0.13 : 0.10, dz: isBack ? -0.02 : 0.0, dark: 0.0 },
+    { y: -upperLen, rx: isBack ? 0.072 : 0.068, rz: isBack ? 0.082 : 0.072, dz: isBack ? -0.03 : 0.01, dark: 0.08 }, // knee / hock
+    { y: -upperLen - lowerLen * 0.45, rx: 0.052, rz: 0.056, dz: 0.0, dark: 0.18 }, // slender cannon
+    { y: -upperLen - lowerLen + 0.07, rx: 0.058, rz: 0.062, dz: -0.01, dark: 0.26 }, // fetlock
+    { y: -upperLen - lowerLen + 0.01, rx: 0.050, rz: 0.055, dz: 0.01, dark: 0.55 }, // pastern
+    { y: -upperLen - lowerLen - hoofH * 0.35, rx: 0.064, rz: 0.068, dz: 0.02, dark: 0.88 }, // hoof top
+    { y: totalBottom, rx: 0.074, rz: 0.078, dz: 0.028, dark: 0.92 }, // hoof sole
+  ];
+
+  const rXCurve = new THREE.CatmullRomCurve3(profile.map((p, i) => new THREE.Vector3(i / (profile.length - 1), p.rx, 0)));
+  const rZCurve = new THREE.CatmullRomCurve3(profile.map((p, i) => new THREE.Vector3(i / (profile.length - 1), p.rz, 0)));
+  const dZCurve = new THREE.CatmullRomCurve3(profile.map((p, i) => new THREE.Vector3(i / (profile.length - 1), p.dz, 0)));
+  const yCurve = new THREE.CatmullRomCurve3(profile.map((p, i) => new THREE.Vector3(i / (profile.length - 1), p.y, 0)));
+  const darkCurve = new THREE.CatmullRomCurve3(profile.map((p, i) => new THREE.Vector3(i / (profile.length - 1), p.dark, 0)));
+
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const skinIndices = [];
+  const skinWeights = [];
+  const indices = [];
+
+  for (let i = 0; i <= heightSegs; i++) {
+    const t = i / heightSegs;
+    const localY = yCurve.getPoint(t).y;
+    const rx = Math.max(0.01, rXCurve.getPoint(t).y);
+    const rz = Math.max(0.01, rZCurve.getPoint(t).y);
+    const dz = dZCurve.getPoint(t).y;
+    const dark = THREE.MathUtils.clamp(darkCurve.getPoint(t).y, 0, 1);
+
+    // Smooth bend weight across knee/hock (-upperLen)
+    const k = smoothstep(-upperLen + 0.1, -upperLen - 0.1, localY);
+    const wUpper = 1 - k;
+    const wLower = k;
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const u = j / radialSegs;
+      const a = u * Math.PI * 2;
+      positions.push(
+        xOffset + Math.cos(a) * rx,
+        yTopWorld + localY,
+        zOffset + dz + Math.sin(a) * rz
+      );
+      uvs.push(u, t * 2.0);
+      const shade = 1.0 - dark * 0.72;
+      colors.push(shade, shade * (1 - dark * 0.03), shade * (1 - dark * 0.05));
+      skinIndices.push(0, 1, 0, 0);
+      skinWeights.push(wUpper, wLower, 0, 0);
+    }
+  }
+
+  const stride = radialSegs + 1;
+  for (let i = 0; i < heightSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = a + stride;
+      const c = b + 1;
+      const d = a + 1;
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
 
 // Sculpted curved Western leather saddle
 function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
@@ -167,7 +387,6 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
     metalness: 0.9,
   });
 
-  // Contoured woven saddle blanket
   const blanket = new THREE.Mesh(
     new THREE.CylinderGeometry(0.355, 0.355, 0.72, 22, 1, true, -Math.PI * 0.45, Math.PI * 0.9),
     blanketMat
@@ -239,13 +458,11 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
     g.add(stirrup);
   });
 
-  // Cinch girth wrapping under the belly
   const cinch = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.022, 8, 22), saddleMat);
   cinch.scale.set(0.95, 1.05, 1.0);
   cinch.position.set(0, -0.28, 0.09);
   g.add(cinch);
 
-  // Dished leather saddle seat
   const seatShape = new THREE.Shape();
   seatShape.moveTo(-0.14, 0.21);
   seatShape.quadraticCurveTo(0, 0.25, 0.14, 0.21);
@@ -266,7 +483,6 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
   seat.receiveShadow = true;
   g.add(seat);
 
-  // Pommel swell & wrapped horn
   const pommel = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.048, 12, 20, Math.PI), saddleMat);
   pommel.position.set(0, 0.14, 0.19);
   pommel.rotation.x = 0.22;
@@ -286,7 +502,6 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
   hornCap.position.set(0, 0.355, 0.224);
   g.add(hornCap);
 
-  // Coiled lasso rope
   const lassoMat = new THREE.MeshStandardMaterial({ color: 0xb99a69, roughness: 0.94 });
   const lasso = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.013, 8, 18), lassoMat);
   lasso.position.set(0.19, 0.16, 0.19);
@@ -295,7 +510,6 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
   lasso.castShadow = true;
   g.add(lasso);
 
-  // Cantle bowl
   const cantle = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.042, 12, 20, Math.PI), saddleMat);
   cantle.position.set(0, 0.15, -0.23);
   cantle.rotation.x = -0.45;
@@ -305,77 +519,17 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
   return g;
 }
 
-// Helper to build one articulated horse leg (upperPivot -> lowerPivot -> hoof)
-// Hoof bottom sits at exact local Y = -(upperLen + lowerLen + hoofH)
-function buildArticulatedLeg({ x, y, z, upperLen, lowerLen, upperRTop, upperRBot, lowerRTop, lowerRBot, hoofH, coatMat, hoofMat, isBack }) {
-  const upperPivot = new THREE.Group();
-  upperPivot.position.set(x, y, z);
-
-  // Muscular upper shoulder/thigh cap
-  const jointTop = new THREE.Mesh(new THREE.SphereGeometry(upperRTop * 1.06, 12, 10), coatMat);
-  jointTop.scale.set(isBack ? 1.08 : 0.96, 1.15, isBack ? 1.32 : 1.08);
-  jointTop.castShadow = true;
-  jointTop.receiveShadow = true;
-  upperPivot.add(jointTop);
-
-  // Tapered upper leg (forearm / thigh)
-  const upperMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(upperRTop, upperRBot, upperLen, 12),
-    coatMat
-  );
-  upperMesh.position.y = -upperLen * 0.5;
-  upperMesh.scale.set(0.92, 1, isBack ? 1.18 : 1.05);
-  upperMesh.castShadow = true;
-  upperMesh.receiveShadow = true;
-  upperPivot.add(upperMesh);
-
-  // Knee / hock pivot
-  const lowerPivot = new THREE.Group();
-  lowerPivot.position.set(0, -upperLen, 0);
-  upperPivot.add(lowerPivot);
-
-  const kneeSphere = new THREE.Mesh(new THREE.SphereGeometry(upperRBot * 1.05, 10, 8), coatMat);
-  kneeSphere.castShadow = true;
-  lowerPivot.add(kneeSphere);
-
-  // Slender lower cannon bone
-  const lowerMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(lowerRTop, lowerRBot, lowerLen, 10),
-    coatMat
-  );
-  lowerMesh.position.y = -lowerLen * 0.5;
-  lowerMesh.castShadow = true;
-  lowerMesh.receiveShadow = true;
-  lowerPivot.add(lowerMesh);
-
-  // Fetlock joint tuft
-  const fetlock = new THREE.Mesh(new THREE.SphereGeometry(lowerRBot * 1.18, 9, 8), coatMat);
-  fetlock.position.set(0, -lowerLen + 0.04, -0.008);
-  lowerPivot.add(fetlock);
-
-  // Flared dark hoof seated cleanly on ground
-  const hoof = new THREE.Mesh(
-    new THREE.CylinderGeometry(lowerRBot * 1.05, lowerRBot * 1.48, hoofH, 10),
-    hoofMat
-  );
-  hoof.position.set(0, -lowerLen - hoofH * 0.5, 0.015);
-  hoof.castShadow = true;
-  hoof.receiveShadow = true;
-  lowerPivot.add(hoof);
-
-  return { upperPivot, lowerPivot };
-}
-
 export function createHorse(preset, x, z, rotY = 0) {
   const root = new THREE.Group();
   root.name = `Horse_${preset.id}`;
   root.position.set(x, 0, z);
   root.rotation.y = rotY;
-  root.scale.setScalar((preset.scale || 1.0) * 1.0);
+  // Slightly bigger, proud Western quarter horse proportions
+  root.scale.setScalar((preset.scale || 1.0) * 1.16);
 
   // Ground contact shadow
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.92, 24),
+    new THREE.CircleGeometry(0.95, 24),
     new THREE.MeshBasicMaterial({
       color: 0x241609,
       transparent: true,
@@ -384,20 +538,21 @@ export function createHorse(preset, x, z, rotY = 0) {
     })
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(0.88, 1.55, 1);
+  shadow.scale.set(0.86, 1.56, 1);
   shadow.position.y = 0.018;
   root.add(shadow);
 
-  // PBR Materials
+  // PBR Materials (vertexColors: true for seamless belly AO, muzzle & hoof shading)
   const coatPBR = createHorseCoatPBR(preset.coatHex, preset.accentHex, preset.highlightHex, preset.seed);
   const coatMat = new THREE.MeshStandardMaterial({
     map: coatPBR.map,
     bumpMap: coatPBR.bumpMap,
-    bumpScale: 0.045,
+    bumpScale: 0.04,
     roughnessMap: coatPBR.roughnessMap,
-    roughness: preset.roughness ?? 0.62,
+    roughness: preset.roughness ?? 0.6,
     metalness: preset.metalness ?? 0.03,
     envMapIntensity: preset.envMapIntensity ?? 1.25,
+    vertexColors: true,
   });
 
   const manePBR = createHorseCoatPBR(preset.maneHex || '#241812', preset.accentHex, preset.highlightHex, preset.seed + 55);
@@ -409,16 +564,10 @@ export function createHorse(preset, x, z, rotY = 0) {
     metalness: 0.04,
   });
 
-  const muzzleMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(preset.coatHex).lerp(new THREE.Color('#2a211d'), 0.42),
-    roughness: 0.68,
+  const earMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(preset.coatHex),
+    roughness: 0.62,
     metalness: 0.02,
-  });
-
-  const hoofMat = new THREE.MeshStandardMaterial({
-    color: 0x241d18,
-    roughness: 0.55,
-    metalness: 0.08,
   });
 
   const eyeMat = new THREE.MeshStandardMaterial({
@@ -455,170 +604,110 @@ export function createHorse(preset, x, z, rotY = 0) {
     roughness: 1.0,
   });
 
-  // --- Articulated Horse Body Hierarchy ---
+  // --- Seamless Skinned Body Hierarchy ---
   const STAND_BODY_Y = 1.24;
   const SLEEP_BODY_Y = 0.42;
 
-  const bodyGroup = new THREE.Group();
-  bodyGroup.position.set(0, STAND_BODY_Y, 0);
-  root.add(bodyGroup);
+  const bodyBone = new THREE.Bone();
+  bodyBone.position.set(0, STAND_BODY_Y, 0);
+  root.add(bodyBone);
 
-  // Muscular barrel (center torso)
-  const barrel = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.325, 0.72, 14, 24),
-    coatMat
-  );
-  barrel.rotation.x = Math.PI / 2;
-  barrel.scale.set(0.96, 1.0, 1.08);
-  barrel.position.set(0, 0.0, 0.0);
-  barrel.castShadow = true;
-  barrel.receiveShadow = true;
-  bodyGroup.add(barrel);
+  const neckBone = new THREE.Bone();
+  neckBone.position.set(0, 0.18, 0.68);
+  bodyBone.add(neckBone);
 
-  // Broad chest / shoulders
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 16), coatMat);
-  chest.scale.set(0.94, 1.06, 1.12);
-  chest.position.set(0, 0.03, 0.52);
-  chest.castShadow = true;
-  chest.receiveShadow = true;
-  bodyGroup.add(chest);
+  const headBone = new THREE.Bone();
+  headBone.position.set(0, 0.78, 0.46);
+  neckBone.add(headBone);
 
-  // Rounded muscular hindquarters / rump
-  const rump = new THREE.Mesh(new THREE.SphereGeometry(0.36, 18, 16), coatMat);
-  rump.scale.set(0.96, 1.02, 1.16);
-  rump.position.set(0, 0.04, -0.52);
-  rump.castShadow = true;
-  rump.receiveShadow = true;
-  bodyGroup.add(rump);
+  // One continuous sculpted mesh for rump + barrel + chest + neck + head + muzzle
+  const bodyGeo = buildSeamlessBodyGeometry(24, 54);
+  const bodyMesh = new THREE.SkinnedMesh(bodyGeo, coatMat);
+  bodyMesh.castShadow = true;
+  bodyMesh.receiveShadow = true;
+  bodyMesh.frustumCulled = false;
+  const bodySkeleton = new THREE.Skeleton([bodyBone, neckBone, headBone]);
+  bodyGeo.translate(0, STAND_BODY_Y, 0);
+  root.add(bodyMesh);
+  root.updateMatrixWorld(true);
+  bodyMesh.bind(bodySkeleton);
 
-  // Subtle withers crest where neck meets saddle
-  const withers = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), coatMat);
-  withers.scale.set(0.84, 1.0, 1.35);
-  withers.position.set(0, 0.24, 0.38);
-  withers.castShadow = true;
-  bodyGroup.add(withers);
-
-  // Western Saddle perched flush on the horse's back
+  // Western Saddle perched flush on the seamless back
   const saddleGroup = buildWesternSaddle(saddleMat, blanketMat, metalMat);
-  saddleGroup.scale.setScalar(1.02);
-  saddleGroup.position.set(0, 0.34, -0.02);
-  bodyGroup.add(saddleGroup);
+  saddleGroup.scale.setScalar(0.98);
+  saddleGroup.position.set(0, 0.25, -0.02);
+  bodyBone.add(saddleGroup);
 
   // Rider seat anchor directly on the saddle seat
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(0, 0.52, -0.03);
-  bodyGroup.add(seatAnchor);
+  seatAnchor.position.set(0, 0.42, -0.03);
+  bodyBone.add(seatAnchor);
 
-  // --- Articulated Neck & Head ---
-  const neckPivot = new THREE.Group();
-  neckPivot.position.set(0, 0.14, 0.62);
-  bodyGroup.add(neckPivot);
-
-  // Sculpted tapered neck arching up and forward
-  const neckMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.135, 0.25, 0.82, 16),
-    coatMat
-  );
-  neckMesh.position.set(0, 0.36, 0.16);
-  neckMesh.rotation.x = 0.44;
-  neckMesh.scale.set(0.82, 1.0, 1.15);
-  neckMesh.castShadow = true;
-  neckMesh.receiveShadow = true;
-  neckPivot.add(neckMesh);
-
-  // Flowing layered mane locks running down the neck crest
+  // Flowing layered mane along the neck crest
   const maneGroup = new THREE.Group();
-  for (let i = 0; i < 8; i++) {
-    const t = i / 7;
-    const ny = 0.14 + t * 0.6;
-    const nz = -0.02 + t * 0.24;
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    const ny = 0.08 + t * 0.72;
+    const nz = -0.04 + t * 0.4;
     const side = i % 2 === 0 ? 1 : -1;
-    const lockLen = 0.26 + (1 - Math.abs(t - 0.45)) * 0.14;
+    const lockLen = 0.28 + (1 - Math.abs(t - 0.45)) * 0.14;
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, ny, nz),
-      new THREE.Vector3(side * 0.08, ny - lockLen * 0.35, nz - 0.06),
-      new THREE.Vector3(side * 0.11, ny - lockLen * 0.85, nz - 0.1),
+      new THREE.Vector3(side * 0.085, ny - lockLen * 0.36, nz - 0.06),
+      new THREE.Vector3(side * 0.12, ny - lockLen * 0.85, nz - 0.11),
     ]);
-    const strand = new THREE.Mesh(new THREE.TubeGeometry(curve, 6, 0.036 - t * 0.008, 6, false), maneMat);
+    const strand = new THREE.Mesh(new THREE.TubeGeometry(curve, 6, 0.038 - t * 0.008, 6, false), maneMat);
     strand.castShadow = true;
     maneGroup.add(strand);
   }
-  neckPivot.add(maneGroup);
+  neckBone.add(maneGroup);
 
-  // Head pivot at top of neck
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.72, 0.34);
-  neckPivot.add(headPivot);
-
-  // Rounded cranium / cheek
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 14), coatMat);
-  skull.scale.set(0.84, 0.94, 1.12);
-  skull.castShadow = true;
-  headPivot.add(skull);
-
-  // Tapered bridge of nose & muzzle
-  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.132, 0.38, 14), coatMat);
-  snout.position.set(0, -0.1, 0.22);
-  snout.rotation.x = 1.98;
-  snout.scale.set(0.86, 1.0, 1.04);
-  snout.castShadow = true;
-  headPivot.add(snout);
-
-  // Soft darker muzzle tip & nostrils
-  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.088, 12, 10), muzzleMat);
-  muzzle.position.set(0, -0.17, 0.39);
-  muzzle.scale.set(0.95, 0.85, 1.08);
-  headPivot.add(muzzle);
-
-  // Dark expressive eyes
+  // Details on headBone (eyes, ears, forelock, bridle)
   [-1, 1].forEach((side) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), eyeMat);
-    eye.position.set(side * 0.118, 0.04, 0.09);
-    headPivot.add(eye);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), eyeMat);
+    eye.position.set(side * 0.122, 0.03, 0.16);
+    headBone.add(eye);
   });
 
-  // Alert pointed ears (pivoted for ear flicks!)
   const ears = [];
   [-1, 1].forEach((side) => {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.15, 8), coatMat);
-    ear.position.set(side * 0.082, 0.175, -0.02);
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.16, 8), earMat);
+    ear.position.set(side * 0.086, 0.18, 0.04);
     ear.rotation.z = side * -0.18;
     ear.rotation.x = 0.2;
     ear.castShadow = true;
-    headPivot.add(ear);
+    headBone.add(ear);
     ears.push(ear);
   });
 
-  // Forelock tuft
   const foreCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.13, 0.08),
-    new THREE.Vector3(0.02, 0.04, 0.17),
-    new THREE.Vector3(0.01, -0.07, 0.2),
+    new THREE.Vector3(0, 0.14, 0.12),
+    new THREE.Vector3(0.02, 0.05, 0.22),
+    new THREE.Vector3(0.01, -0.06, 0.26),
   ]);
-  headPivot.add(new THREE.Mesh(new THREE.TubeGeometry(foreCurve, 6, 0.026, 6, false), maneMat));
+  headBone.add(new THREE.Mesh(new THREE.TubeGeometry(foreCurve, 6, 0.026, 6, false), maneMat));
 
-  // Simple leather bridle straps
-  const noseband = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.011, 8, 18), saddleMat);
-  noseband.position.set(0, -0.13, 0.3);
-  noseband.rotation.x = 0.44;
-  headPivot.add(noseband);
-  const headstall = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.01, 8, 18), saddleMat);
-  headstall.position.set(0, 0.04, 0.02);
+  const noseband = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.011, 8, 18), saddleMat);
+  noseband.position.set(0, -0.18, 0.36);
+  noseband.rotation.x = 0.62;
+  headBone.add(noseband);
+  const headstall = new THREE.Mesh(new THREE.TorusGeometry(0.142, 0.01, 8, 18), saddleMat);
+  headstall.position.set(0, 0.03, 0.06);
   headstall.rotation.y = Math.PI / 2;
-  headstall.rotation.x = 0.35;
-  headPivot.add(headstall);
+  headstall.rotation.x = 0.4;
+  headBone.add(headstall);
 
-  // --- Articulated Flowing Tail ---
+  // Flowing articulated tail on rump
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 0.14, -0.84);
-  bodyGroup.add(tailPivot);
+  tailPivot.position.set(0, 0.11, -0.84);
+  bodyBone.add(tailPivot);
 
   const tailLocks = [
-    { x: 0, z: -0.18, len: 0.92, r: 0.056 },
-    { x: -0.045, z: -0.15, len: 0.84, r: 0.044 },
-    { x: 0.045, z: -0.15, len: 0.84, r: 0.044 },
-    { x: -0.07, z: -0.11, len: 0.72, r: 0.036 },
-    { x: 0.07, z: -0.11, len: 0.72, r: 0.036 },
+    { x: 0, z: -0.18, len: 0.94, r: 0.058 },
+    { x: -0.045, z: -0.15, len: 0.86, r: 0.046 },
+    { x: 0.045, z: -0.15, len: 0.86, r: 0.046 },
+    { x: -0.072, z: -0.11, len: 0.74, r: 0.038 },
+    { x: 0.072, z: -0.11, len: 0.74, r: 0.038 },
   ];
   tailLocks.forEach((tl, idx) => {
     const curve = new THREE.CatmullRomCurve3([
@@ -632,38 +721,44 @@ export function createHorse(preset, x, z, rotY = 0) {
     tailPivot.add(lock);
   });
 
-  // --- 4 Articulated Legs (Exact Ground Contact at y = 0) ---
-  // Front shoulders at local y = -0.14 (world y = 1.10); 0.54 + 0.48 + 0.08 = 1.10
-  const fl = buildArticulatedLeg({
-    x: 0.22, y: -0.14, z: 0.56,
-    upperLen: 0.54, lowerLen: 0.48,
-    upperRTop: 0.11, upperRBot: 0.068,
-    lowerRTop: 0.06, lowerRBot: 0.044, hoofH: 0.08,
-    coatMat, hoofMat, isBack: false,
-  });
-  const fr = buildArticulatedLeg({
-    x: -0.22, y: -0.14, z: 0.56,
-    upperLen: 0.54, lowerLen: 0.48,
-    upperRTop: 0.11, upperRBot: 0.068,
-    lowerRTop: 0.06, lowerRBot: 0.044, hoofH: 0.08,
-    coatMat, hoofMat, isBack: false,
-  });
-  // Back hips at local y = -0.06 (world y = 1.18); 0.58 + 0.52 + 0.08 = 1.18
-  const bl = buildArticulatedLeg({
-    x: 0.23, y: -0.06, z: -0.56,
-    upperLen: 0.58, lowerLen: 0.52,
-    upperRTop: 0.135, upperRBot: 0.072,
-    lowerRTop: 0.064, lowerRBot: 0.045, hoofH: 0.08,
-    coatMat, hoofMat, isBack: true,
-  });
-  const br = buildArticulatedLeg({
-    x: -0.23, y: -0.06, z: -0.56,
-    upperLen: 0.58, lowerLen: 0.52,
-    upperRTop: 0.135, upperRBot: 0.072,
-    lowerRTop: 0.064, lowerRBot: 0.045, hoofH: 0.08,
-    coatMat, hoofMat, isBack: true,
-  });
-  bodyGroup.add(fl.upperPivot, fr.upperPivot, bl.upperPivot, br.upperPivot);
+  // --- 4 Seamless Skinned Legs (each leg is ONE continuous mesh!) ---
+  function createSkinnedLeg({ x, yLocal, z, upperLen, lowerLen, hoofH, isBack }) {
+    const upperBone = new THREE.Bone();
+    upperBone.position.set(x, yLocal, z);
+    bodyBone.add(upperBone);
+
+    const lowerBone = new THREE.Bone();
+    lowerBone.position.set(0, -upperLen, 0);
+    upperBone.add(lowerBone);
+
+    const legGeo = buildSeamlessLegGeometry({
+      xOffset: x,
+      yTopWorld: STAND_BODY_Y + yLocal,
+      zOffset: z,
+      upperLen,
+      lowerLen,
+      hoofH,
+      isBack,
+    });
+    const legMesh = new THREE.SkinnedMesh(legGeo, coatMat);
+    legMesh.castShadow = true;
+    legMesh.receiveShadow = true;
+    legMesh.frustumCulled = false;
+    root.add(legMesh);
+
+    root.updateMatrixWorld(true);
+    const legSkeleton = new THREE.Skeleton([upperBone, lowerBone]);
+    legMesh.bind(legSkeleton);
+
+    return { upperPivot: upperBone, lowerPivot: lowerBone };
+  }
+
+  // Front legs: shoulder at local y = -0.14 (world y = 1.10); 0.54 + 0.48 + 0.08 = 1.10
+  const fl = createSkinnedLeg({ x: 0.21, yLocal: -0.14, z: 0.54, upperLen: 0.54, lowerLen: 0.48, hoofH: 0.08, isBack: false });
+  const fr = createSkinnedLeg({ x: -0.21, yLocal: -0.14, z: 0.54, upperLen: 0.54, lowerLen: 0.48, hoofH: 0.08, isBack: false });
+  // Back legs: hip at local y = -0.06 (world y = 1.18); 0.58 + 0.52 + 0.08 = 1.18
+  const bl = createSkinnedLeg({ x: 0.22, yLocal: -0.06, z: -0.56, upperLen: 0.58, lowerLen: 0.52, hoofH: 0.08, isBack: true });
+  const br = createSkinnedLeg({ x: -0.22, yLocal: -0.06, z: -0.56, upperLen: 0.58, lowerLen: 0.52, hoofH: 0.08, isBack: true });
 
   // --- Animation & Sleep State ---
   let idleTime = Math.random() * 20;
@@ -694,7 +789,6 @@ export function createHorse(preset, x, z, rotY = 0) {
     const clamp = THREE.MathUtils.clamp;
     const blend = Math.min(1, dt * 11);
 
-    // Advance sleep/wake transition
     if (sleepState === 'waking') {
       wakeTimer += dt;
       const t = clamp(wakeTimer / WAKE_DURATION, 0, 1);
@@ -722,12 +816,12 @@ export function createHorse(preset, x, z, rotY = 0) {
           Math.exp(-(1 - seatBounceTimer / SEAT_BOUNCE_DURATION) * 2.2)
         : 0;
 
-    // Gentle ear twitch
+    // Ear flick
     const earTwitch = Math.sin(idleTime * 2.3 + idlePhaseOffset) > 0.94 ? 0.16 : 0;
     ears[0].rotation.x = lerp(ears[0].rotation.x, 0.2 + earTwitch - speedRatio * 0.14, blend);
     ears[1].rotation.x = lerp(ears[1].rotation.x, 0.2 - speedRatio * 0.14, blend);
 
-    // Flowing mane & tail sway
+    // Mane & tail sway
     const breeze = Math.sin(idleTime * (2.1 + speedRatio * 4.5) + idlePhaseOffset);
     const activeFactor = 1.0 - sleepBlend * 0.85;
     maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08) * activeFactor;
@@ -736,55 +830,45 @@ export function createHorse(preset, x, z, rotY = 0) {
 
     if (sleepBlend > 0.01) {
       // --- Lying Down / Sleeping Pose ---
-      // Smoothly fold front legs under chest & back legs under flank, rest neck/head low
       const s = sleepBlend;
       const breath = Math.sin(idleTime * 1.2 + idlePhaseOffset);
 
-      bodyGroup.position.y = lerp(STAND_BODY_Y, SLEEP_BODY_Y, s) + joltAmt * 0.08;
-      bodyGroup.rotation.z = lerp(0, restSide * 0.14, s) + joltAmt * -restSide * 0.09;
-      // When waking up, lift chest slightly first before hindquarters push up
-      const wakePitch = sleepState === 'waking' ? Math.sin((1 - s) * Math.PI) * -0.22 : 0;
-      bodyGroup.rotation.x = lerp(0, 0.04, s) + wakePitch;
-      barrel.scale.set(
-        0.96 + breath * 0.02 * s,
-        1.0,
-        1.08 + breath * 0.022 * s
-      );
+      bodyBone.position.y = lerp(STAND_BODY_Y, SLEEP_BODY_Y, s) + joltAmt * 0.08;
+      bodyBone.rotation.z = lerp(0, restSide * 0.14, s) + joltAmt * -restSide * 0.09;
+      const wakePitch = sleepState === 'waking' ? Math.sin((1 - s) * Math.PI) * -0.2 : 0;
+      bodyBone.rotation.x = lerp(0, 0.03, s) + wakePitch;
+      bodyBone.scale.set(1.0 + breath * 0.016 * s, 1.0 + breath * 0.018 * s, 1.0);
 
-      // Folded front legs: shoulder forward/down, knee tucked sharply back under chest
+      // Fold front legs under chest & back legs under flank
       applyLegPose(fl, -0.82 * s, 2.18 * s, blend);
       applyLegPose(fr, -0.78 * s, 2.12 * s, blend);
-      // Folded back legs: hip angled forward, hock/lower tucked cleanly backward along belly
       applyLegPose(bl, -1.18 * s, 1.92 * s, blend);
       applyLegPose(br, -1.12 * s, 1.88 * s, blend);
 
-      // Relaxed sleeping neck & head lowered toward the ground
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.72 * s - joltAmt * 0.35, Math.min(1, dt * 6));
-      neckPivot.rotation.z = lerp(neckPivot.rotation.z, restSide * 0.16 * s, Math.min(1, dt * 5));
-      headPivot.rotation.x = lerp(headPivot.rotation.x, 0.24 * s, Math.min(1, dt * 6));
+      // Relaxed sleeping neck & head lowered toward ground
+      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.68 * s - joltAmt * 0.34, Math.min(1, dt * 6));
+      neckBone.rotation.z = lerp(neckBone.rotation.z, restSide * 0.15 * s, Math.min(1, dt * 5));
+      headBone.rotation.x = lerp(headBone.rotation.x, 0.22 * s, Math.min(1, dt * 6));
 
-      shadow.scale.set(0.88 + s * 0.28, 1.55 + s * 0.16, 1);
+      shadow.scale.set(0.86 + s * 0.28, 1.56 + s * 0.16, 1);
       shadow.material.opacity = 0.34 + s * 0.14;
       return;
     }
 
-    // Reset barrel breathing scale when awake
     const awakeBreath = Math.sin(idleTime * 1.9 + idlePhaseOffset);
-    barrel.scale.set(0.96 + awakeBreath * 0.01, 1.0, 1.08);
-    shadow.scale.set(0.88, 1.55, 1);
+    bodyBone.scale.set(1.0 + awakeBreath * 0.008, 1.0 + awakeBreath * 0.008, 1.0);
+    shadow.scale.set(0.86, 1.56, 1);
     shadow.material.opacity = 0.34;
 
     if (!isGrounded) {
-      // --- Jumping Pose ---
       const ascend = clamp(velY / 8.0, -1, 1);
-      bodyGroup.position.y = lerp(bodyGroup.position.y, STAND_BODY_Y + 0.04, blend);
-      bodyGroup.rotation.x = lerp(bodyGroup.rotation.x, -ascend * 0.22, blend);
-      bodyGroup.rotation.z = lerp(bodyGroup.rotation.z, 0, blend);
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.22, blend);
-      neckPivot.rotation.z = lerp(neckPivot.rotation.z, 0, blend);
-      headPivot.rotation.x = lerp(headPivot.rotation.x, -0.06, blend);
+      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + 0.04, blend);
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, -ascend * 0.22, blend);
+      bodyBone.rotation.z = lerp(bodyBone.rotation.z, 0, blend);
+      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.2, blend);
+      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
+      headBone.rotation.x = lerp(headBone.rotation.x, -0.06, blend);
 
-      // Front legs tuck neatly up; back legs push back then tuck on descent
       applyLegPose(fl, -0.68, 1.25, blend);
       applyLegPose(fr, -0.62, 1.18, blend);
       applyLegPose(bl, ascend > 0 ? 0.58 : -0.32, ascend > 0 ? 0.38 : 0.72, blend);
@@ -793,22 +877,20 @@ export function createHorse(preset, x, z, rotY = 0) {
     }
 
     if (speedRatio < 0.05) {
-      // --- Standing Idle / Grazing / Pawing ---
-      bodyGroup.position.y = lerp(bodyGroup.position.y, STAND_BODY_Y - bounceAmt * 0.1, Math.min(1, dt * 14));
-      bodyGroup.rotation.x = lerp(bodyGroup.rotation.x, 0, blend);
-      bodyGroup.rotation.z = lerp(bodyGroup.rotation.z, Math.sin(idleTime * 0.7 + idlePhaseOffset) * 0.012, blend);
+      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y - bounceAmt * 0.09, Math.min(1, dt * 14));
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, 0, blend);
+      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(idleTime * 0.7 + idlePhaseOffset) * 0.012, blend);
 
       if (idleMode === 'graze') {
         const chew = Math.sin(idleTime * 5.0 + idlePhaseOffset) * 0.04;
-        neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.68 + chew, Math.min(1, dt * 3));
-        headPivot.rotation.x = lerp(headPivot.rotation.x, 0.25, Math.min(1, dt * 3));
+        neckBone.rotation.x = lerp(neckBone.rotation.x, 0.64 + chew, Math.min(1, dt * 3));
+        headBone.rotation.x = lerp(headBone.rotation.x, 0.24, Math.min(1, dt * 3));
       } else {
-        neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.05, Math.min(1, dt * 4));
-        headPivot.rotation.x = lerp(headPivot.rotation.x, 0.04, Math.min(1, dt * 4));
+        neckBone.rotation.x = lerp(neckBone.rotation.x, 0.04, Math.min(1, dt * 4));
+        headBone.rotation.x = lerp(headBone.rotation.x, 0.04, Math.min(1, dt * 4));
       }
-      neckPivot.rotation.z = lerp(neckPivot.rotation.z, 0, blend);
+      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
 
-      // All 4 hooves solidly planted on y = 0 (slight pawing on FR in 'paw' mode)
       applyLegPose(fl, 0, 0, blend);
       if (idleMode === 'paw') {
         const p = Math.sin(idleTime * 5.8 + idlePhaseOffset);
@@ -821,14 +903,11 @@ export function createHorse(preset, x, z, rotY = 0) {
       return;
     }
 
-    // --- True Articulated Horse Gaits ---
-    // Helper: realistic swing/stance joint angles for one leg given its cycle phase (0..2*PI)
+    // --- Seamless Articulated Horse Gaits ---
     function sampleLegGait(phase, swingAmp, kneeLiftAmp, isFront) {
-      const s = Math.sin(phase); // -1..+1 (forward/back swing)
-      const c = Math.cos(phase); // positive during swing-forward lift
-      // Negative upperX swings leg FORWARD (+Z); positive upperX pushes BACK (-Z)
+      const s = Math.sin(phase);
+      const c = Math.cos(phase);
       const upperX = -s * swingAmp;
-      // Lift knee/hock ONLY when moving forward (swing phase), straight on ground stance!
       const lift = Math.max(0, c);
       const lowerX = isFront
         ? lift * kneeLiftAmp + Math.max(0, -s) * 0.08
@@ -837,13 +916,12 @@ export function createHorse(preset, x, z, rotY = 0) {
     }
 
     if (speedRatio < 0.48) {
-      // === 4-BEAT WALK (Calm, natural grounded steps!) ===
+      // 4-beat Walk
       const t = (speedRatio - 0.05) / 0.43;
       gaitPhase += dt * lerp(3.4, 5.2, t);
       const swing = lerp(0.24, 0.36, t);
       const lift = lerp(0.38, 0.56, t);
 
-      // Lateral 4-beat phase offsets: BL -> FL -> BR -> FR
       const pBL = sampleLegGait(gaitPhase, swing, lift, false);
       const pFL = sampleLegGait(gaitPhase + Math.PI * 0.5, swing, lift, true);
       const pBR = sampleLegGait(gaitPhase + Math.PI, swing, lift, false);
@@ -854,20 +932,19 @@ export function createHorse(preset, x, z, rotY = 0) {
       applyLegPose(br, pBR.upperX, pBR.lowerX, blend);
       applyLegPose(fr, pFR.upperX, pFR.lowerX, blend);
 
-      bodyGroup.position.y = lerp(bodyGroup.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase * 2)) * 0.025, blend);
-      bodyGroup.rotation.x = lerp(bodyGroup.rotation.x, Math.sin(gaitPhase * 2) * 0.014, blend);
-      bodyGroup.rotation.z = lerp(bodyGroup.rotation.z, Math.sin(gaitPhase) * 0.028, blend);
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.14 + Math.sin(gaitPhase * 2) * 0.045, blend);
-      neckPivot.rotation.z = lerp(neckPivot.rotation.z, 0, blend);
-      headPivot.rotation.x = lerp(headPivot.rotation.x, 0.04 - Math.sin(gaitPhase * 2) * 0.03, blend);
+      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase * 2)) * 0.025, blend);
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, Math.sin(gaitPhase * 2) * 0.014, blend);
+      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(gaitPhase) * 0.024, blend);
+      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.12 + Math.sin(gaitPhase * 2) * 0.04, blend);
+      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
+      headBone.rotation.x = lerp(headBone.rotation.x, 0.03 - Math.sin(gaitPhase * 2) * 0.025, blend);
     } else if (speedRatio < 0.78) {
-      // === 2-BEAT TROT (Crisp diagonal pairs!) ===
+      // 2-beat Trot
       const t = (speedRatio - 0.48) / 0.3;
       gaitPhase += dt * lerp(6.8, 9.2, t);
       const swing = lerp(0.42, 0.56, t);
       const lift = lerp(0.68, 0.92, t);
 
-      // Diagonal pairs: (FL + BR) together, (FR + BL) together
       const pairA_F = sampleLegGait(gaitPhase, swing, lift, true);
       const pairA_B = sampleLegGait(gaitPhase, swing, lift, false);
       const pairB_F = sampleLegGait(gaitPhase + Math.PI, swing, lift, true);
@@ -878,20 +955,19 @@ export function createHorse(preset, x, z, rotY = 0) {
       applyLegPose(fr, pairB_F.upperX, pairB_F.lowerX, blend);
       applyLegPose(bl, pairB_B.upperX, pairB_B.lowerX, blend);
 
-      bodyGroup.position.y = lerp(bodyGroup.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase)) * 0.06, blend);
-      bodyGroup.rotation.x = lerp(bodyGroup.rotation.x, Math.sin(gaitPhase * 2) * 0.025, blend);
-      bodyGroup.rotation.z = lerp(bodyGroup.rotation.z, Math.sin(gaitPhase) * 0.018, blend);
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.1 + Math.sin(gaitPhase * 2) * 0.03, blend);
-      neckPivot.rotation.z = lerp(neckPivot.rotation.z, 0, blend);
-      headPivot.rotation.x = lerp(headPivot.rotation.x, -0.02, blend);
+      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase)) * 0.055, blend);
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, Math.sin(gaitPhase * 2) * 0.024, blend);
+      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(gaitPhase) * 0.016, blend);
+      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.08 + Math.sin(gaitPhase * 2) * 0.03, blend);
+      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
+      headBone.rotation.x = lerp(headBone.rotation.x, -0.02, blend);
     } else {
-      // === FULL GALLOP / SPRINT (Powerful bounding stride!) ===
+      // Full Gallop / Sprint
       const t = clamp((speedRatio - 0.78) / 0.22, 0, 1);
       gaitPhase += dt * lerp(10.5, 13.8, t);
       const swing = lerp(0.66, 0.88, t);
       const lift = lerp(0.95, 1.28, t);
 
-      // Asymmetric gallop lead: hind pair pushes together, front pair reaches out
       const pBL = sampleLegGait(gaitPhase, swing, lift, false);
       const pBR = sampleLegGait(gaitPhase + 0.35, swing, lift, false);
       const pFL = sampleLegGait(gaitPhase + Math.PI * 0.9, swing, lift, true);
@@ -902,13 +978,12 @@ export function createHorse(preset, x, z, rotY = 0) {
       applyLegPose(fl, pFL.upperX, pFL.lowerX, blend);
       applyLegPose(fr, pFR.upperX, pFR.lowerX, blend);
 
-      bodyGroup.position.y = lerp(bodyGroup.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase)) * 0.11, blend);
-      bodyGroup.rotation.x = lerp(bodyGroup.rotation.x, Math.sin(gaitPhase) * 0.095, blend);
-      bodyGroup.rotation.z = lerp(bodyGroup.rotation.z, 0, blend);
-      // Neck stretches forward energetically during sprint
-      neckPivot.rotation.x = lerp(neckPivot.rotation.x, 0.34 + Math.sin(gaitPhase) * 0.06, blend);
-      neckPivot.rotation.z = lerp(neckPivot.rotation.z, 0, blend);
-      headPivot.rotation.x = lerp(headPivot.rotation.x, -0.18, blend);
+      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase)) * 0.1, blend);
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, Math.sin(gaitPhase) * 0.09, blend);
+      bodyBone.rotation.z = lerp(bodyBone.rotation.z, 0, blend);
+      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.32 + Math.sin(gaitPhase) * 0.05, blend);
+      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
+      headBone.rotation.x = lerp(headBone.rotation.x, -0.16, blend);
     }
   }
 
@@ -980,7 +1055,7 @@ export function createHorse(preset, x, z, rotY = 0) {
     updateIdleAI,
     setShadowHeightOffset(heightAboveGround) {
       const s = THREE.MathUtils.clamp(1 - heightAboveGround * 0.2, 0.45, 1);
-      shadow.scale.set(0.88 * s, 1.55 * s, 1);
+      shadow.scale.set(0.86 * s, 1.56 * s, 1);
       shadow.position.y = -heightAboveGround + 0.018;
       shadow.material.opacity = 0.34 * s;
     },
@@ -989,7 +1064,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       return seatAnchor.getWorldPosition(out);
     },
     getMountSidePosition(side = -1, out = new THREE.Vector3()) {
-      const localOffset = new THREE.Vector3(side * 1.18, 0, -0.04);
+      const localOffset = new THREE.Vector3(side * 1.28, 0, -0.04);
       localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), facing);
       out.set(root.position.x + localOffset.x, root.position.y, root.position.z + localOffset.z);
       return out;
