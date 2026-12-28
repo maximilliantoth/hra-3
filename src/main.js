@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createOldShatterhandCharacter } from './character.js?v=36';
 import { createWesternTown } from './town.js?v=34';
 import { setTextureAnisotropy } from './textures.js?v=34';
-import { createHorse, HORSE_PRESETS } from './horse.js?v=38';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=39';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
