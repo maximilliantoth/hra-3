@@ -670,22 +670,36 @@ export function createHorse(preset, x, z, rotY = 0) {
   seatAnchor.position.set(0, 0.42, -0.03);
   bodyBone.add(seatAnchor);
 
-  // Dense flowing layered mane along the arched neck crest
+  // Dense, full layered mane along the arched neck crest (26 fluttering strands)
   const maneGroup = new THREE.Group();
-  for (let i = 0; i < 12; i++) {
-    const t = i / 11;
-    const ny = 0.08 + t * 0.78;
-    const nz = -0.02 + t * 0.36;
+  const maneStrands = [];
+  for (let i = 0; i < 26; i++) {
+    const t = i / 25;
+    const ny = 0.06 + t * 0.81;
+    const nz = -0.02 + t * 0.37;
     const side = i % 2 === 0 ? 1 : -1;
-    const lockLen = 0.30 + (1 - Math.abs(t - 0.42)) * 0.16;
+    const layer = (i % 4) * 0.012;
+    const lockLen = 0.34 + (1 - Math.abs(t - 0.44)) * 0.22 + (i % 3) * 0.04;
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, ny, nz),
-      new THREE.Vector3(side * 0.09, ny - lockLen * 0.34, nz - 0.06),
-      new THREE.Vector3(side * 0.125, ny - lockLen * 0.85, nz - 0.12),
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(side * (0.08 + layer), -lockLen * 0.32, -0.07),
+      new THREE.Vector3(side * (0.12 + layer * 1.4), -lockLen * 0.72, -0.14),
+      new THREE.Vector3(side * (0.14 + layer * 1.6), -lockLen, -0.22),
     ]);
-    const strand = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.036 - t * 0.008, 8, false), maneMat);
+    const strand = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, 10, 0.042 - t * 0.01 + (i % 2) * 0.006, 8, false),
+      maneMat
+    );
+    strand.position.set(0, ny, nz);
     strand.castShadow = true;
     maneGroup.add(strand);
+    maneStrands.push({
+      mesh: strand,
+      side,
+      phase: i * 0.62 + Math.random() * 0.5,
+      baseRotX: 0,
+      baseRotZ: 0,
+    });
   }
   neckBone.add(maneGroup);
 
@@ -794,13 +808,19 @@ export function createHorse(preset, x, z, rotY = 0) {
   lowerChin.position.set(0, -0.455, 0.44);
   headBone.add(lowerChin);
 
-  // Forelock hair sweeping gently over the broad forehead
-  const foreCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.16, 0.06),
-    new THREE.Vector3(0.02, 0.05, 0.18),
-    new THREE.Vector3(0.01, -0.09, 0.25),
-  ]);
-  headBone.add(new THREE.Mesh(new THREE.TubeGeometry(foreCurve, 8, 0.032, 8, false), maneMat));
+  // Full layered forelock sweeping over the broad forehead
+  const foreStrands = [];
+  [-0.03, 0, 0.03, 0.015].forEach((fx, idx) => {
+    const foreCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(fx * 0.8, -0.10, 0.10 + idx * 0.01),
+      new THREE.Vector3(fx * 1.2, -0.24 - (idx % 2) * 0.04, 0.17 + idx * 0.012),
+    ]);
+    const lock = new THREE.Mesh(new THREE.TubeGeometry(foreCurve, 8, 0.028 - idx * 0.003, 8, false), maneMat);
+    lock.position.set(fx * 0.5, 0.16, 0.065);
+    headBone.add(lock);
+    foreStrands.push({ mesh: lock, phase: idx * 1.1 });
+  });
 
   // Bolder fitted Western leather bridle (browband, cheek straps, brass bit rings, noseband)
   const noseband = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.014, 8, 22), saddleMat);
@@ -840,30 +860,40 @@ export function createHorse(preset, x, z, rotY = 0) {
     headBone.add(concho);
   });
 
-  // Full flowing horse tail (7 layered smooth strands)
+  // Full, thick flowing horse tail (15 layered fluttering strands)
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.12, -0.88);
   bodyBone.add(tailPivot);
 
+  const tailStrands = [];
   const tailLocks = [
-    { x: 0, z: -0.20, len: 1.02, r: 0.056 },
-    { x: -0.042, z: -0.17, len: 0.96, r: 0.046 },
-    { x: 0.042, z: -0.17, len: 0.96, r: 0.046 },
-    { x: -0.072, z: -0.13, len: 0.84, r: 0.038 },
-    { x: 0.072, z: -0.13, len: 0.84, r: 0.038 },
-    { x: -0.02, z: -0.22, len: 0.88, r: 0.036 },
-    { x: 0.02, z: -0.22, len: 0.88, r: 0.036 },
+    { x: 0.0, z: -0.20, len: 1.08, r: 0.062 },
+    { x: -0.045, z: -0.18, len: 1.04, r: 0.054 },
+    { x: 0.045, z: -0.18, len: 1.04, r: 0.054 },
+    { x: -0.085, z: -0.14, len: 0.96, r: 0.046 },
+    { x: 0.085, z: -0.14, len: 0.96, r: 0.046 },
+    { x: -0.025, z: -0.23, len: 1.02, r: 0.048 },
+    { x: 0.025, z: -0.23, len: 1.02, r: 0.048 },
+    { x: -0.065, z: -0.21, len: 0.92, r: 0.042 },
+    { x: 0.065, z: -0.21, len: 0.92, r: 0.042 },
+    { x: -0.11, z: -0.10, len: 0.84, r: 0.038 },
+    { x: 0.11, z: -0.10, len: 0.84, r: 0.038 },
+    { x: 0.0, z: -0.26, len: 0.98, r: 0.044 },
+    { x: -0.04, z: -0.25, len: 0.90, r: 0.036 },
+    { x: 0.04, z: -0.25, len: 0.90, r: 0.036 },
+    { x: 0.0, z: -0.14, len: 0.86, r: 0.040 },
   ];
   tailLocks.forEach((tl, idx) => {
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(tl.x * 0.8, -tl.len * 0.34, tl.z * 0.72),
-      new THREE.Vector3(tl.x * 1.1, -tl.len * 0.78, tl.z * 1.02 - (idx % 2) * 0.03),
-      new THREE.Vector3(tl.x * 1.18, -tl.len, tl.z * 1.14),
+      new THREE.Vector3(tl.x * 0.78, -tl.len * 0.34, tl.z * 0.72),
+      new THREE.Vector3(tl.x * 1.12, -tl.len * 0.74, tl.z * 1.02 - (idx % 2) * 0.04),
+      new THREE.Vector3(tl.x * 1.24, -tl.len, tl.z * 1.18),
     ]);
     const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, tl.r, 8, false), maneMat);
     lock.castShadow = true;
     tailPivot.add(lock);
+    tailStrands.push({ mesh: lock, phase: idx * 0.78 + Math.random() * 0.6 });
   });
 
   // --- 4 High-Poly Seamless Anatomical Legs ---
@@ -1094,6 +1124,29 @@ export function createHorse(preset, x, z, rotY = 0) {
     tailAngleZ += tailVelZ * dt;
     tailPivot.rotation.x = clamp(tailAngleX, -0.35, 1.05);
     tailPivot.rotation.z = clamp(tailAngleZ, -0.55, 0.55);
+
+    // Individual strand fluttering when walking/trotting/galloping
+    const flutterAmt = (0.04 + speedRatio * 0.42) * activeFactor;
+    const flutterFreq = 3.2 + speedRatio * 14.0;
+    for (let i = 0; i < maneStrands.length; i++) {
+      const s = maneStrands[i];
+      const wave = Math.sin(idleTime * flutterFreq + s.phase);
+      const wave2 = Math.cos(idleTime * (flutterFreq * 0.73) + s.phase * 1.4);
+      s.mesh.rotation.x = -speedRatio * 0.42 * activeFactor + wave * flutterAmt * 0.55;
+      s.mesh.rotation.z = wave2 * flutterAmt * 0.65;
+    }
+    for (let i = 0; i < foreStrands.length; i++) {
+      const f = foreStrands[i];
+      f.mesh.rotation.x = -speedRatio * 0.35 * activeFactor + Math.sin(idleTime * flutterFreq + f.phase) * flutterAmt * 0.4;
+      f.mesh.rotation.z = Math.cos(idleTime * (flutterFreq * 0.8) + f.phase) * flutterAmt * 0.45;
+    }
+    for (let i = 0; i < tailStrands.length; i++) {
+      const ts = tailStrands[i];
+      const tw = Math.sin(idleTime * (flutterFreq * 0.9) + ts.phase);
+      const tw2 = Math.cos(idleTime * (flutterFreq * 0.65) + ts.phase * 1.2);
+      ts.mesh.rotation.x = tw * flutterAmt * 0.52;
+      ts.mesh.rotation.z = tw2 * flutterAmt * 0.58;
+    }
 
     if (sleepBlend > 0.01) {
       // --- Lying Down / Sleeping Pose ---
