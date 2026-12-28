@@ -3212,6 +3212,363 @@ export function createWesternTown() {
   if (greenRockMesh.instanceColor) greenRockMesh.instanceColor.needsUpdate = true;
   group.add(greenRockMesh);
 
+  // 7f. Procedural Player-Centered Instancing Streamer across the entire green plain
+  // Streams ultra-dense grass, wildflowers/shrubs, close-up pines/oaks & mossy stones deterministically around playerPos
+  function hash2D(ix, iz, salt) {
+    let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(salt, 1442695041);
+    n = (n ^ (n >>> 13)) | 0;
+    n = Math.imul(n, 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+
+  // Dense procedural meadow grass (follows player everywhere on the green plain)
+  const pGrassMax = 2800;
+  const pGrassMesh = new THREE.InstancedMesh(tallGrassGeo, tallGrassMat, pGrassMax);
+  pGrassMesh.receiveShadow = true;
+  pGrassMesh.frustumCulled = false;
+  pGrassMesh.count = 0;
+  group.add(pGrassMesh);
+
+  // Procedural wildflowers & low meadow shrubs
+  const flowerGeo = scrubGeo;
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+  const pFlowerMax = 650;
+  const pFlowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, pFlowerMax);
+  pFlowerMesh.receiveShadow = true;
+  pFlowerMesh.frustumCulled = false;
+  pFlowerMesh.count = 0;
+  group.add(pFlowerMesh);
+
+  // Procedural dense alpine pines (close-up forest detail streaming around player)
+  const pPineMax = 420;
+  const pPineTrunks = new THREE.InstancedMesh(pineTrunkGeo, treeTrunkMat, pPineMax);
+  const pPineCrowns = new THREE.InstancedMesh(pineCrownGeo, pineLeafMat, pPineMax);
+  pPineCrowns.castShadow = true;
+  pPineCrowns.receiveShadow = true;
+  pPineTrunks.receiveShadow = true;
+  pPineTrunks.frustumCulled = false;
+  pPineCrowns.frustumCulled = false;
+  pPineTrunks.count = 0;
+  pPineCrowns.count = 0;
+  group.add(pPineTrunks, pPineCrowns);
+
+  // Procedural close-up meadow oaks
+  const pOakMax = 220;
+  const pOakTrunks = new THREE.InstancedMesh(oakTrunkGeo, treeTrunkMat, pOakMax);
+  const pOakCrowns = new THREE.InstancedMesh(oakCrownGeo, pineLeafMat, pOakMax);
+  pOakCrowns.castShadow = true;
+  pOakCrowns.receiveShadow = true;
+  pOakTrunks.receiveShadow = true;
+  pOakTrunks.frustumCulled = false;
+  pOakCrowns.frustumCulled = false;
+  pOakTrunks.count = 0;
+  pOakCrowns.count = 0;
+  group.add(pOakTrunks, pOakCrowns);
+
+  // Procedural mossy stones & stream pebbles
+  const pRockMax = 360;
+  const pRockMesh = new THREE.InstancedMesh(rockInstGeo, rockInstMat, pRockMax);
+  pRockMesh.receiveShadow = true;
+  pRockMesh.frustumCulled = false;
+  pRockMesh.count = 0;
+  group.add(pRockMesh);
+
+  const flowerPalette = [
+    new THREE.Color(0xf2d149), // buttercup yellow
+    new THREE.Color(0xf5f2e6), // meadow daisy white
+    new THREE.Color(0x9b7ed4), // wild lavender
+    new THREE.Color(0x6b9fd9), // cornflower blue
+    new THREE.Color(0x3a7a32), // lush fern green
+    new THREE.Color(0x4c8c38), // bright meadow shrub
+  ];
+
+  let lastGrassCellX = 999999;
+  let lastGrassCellZ = 999999;
+  let lastFlowerCellX = 999999;
+  let lastFlowerCellZ = 999999;
+  let lastTreeCellX = 999999;
+  let lastTreeCellZ = 999999;
+  let lastRockCellX = 999999;
+  let lastRockCellZ = 999999;
+
+  function canSpawnGreen(wx, wz, minGrass, minRiverNorm, minStreamNorm, maxElev, maxSlope) {
+    if (Math.abs(wx) > 980 || Math.abs(wz) > 980) return null;
+    const gFactor = getValleyGrassFactor(wx, wz);
+    if (gFactor < minGrass) return null;
+    const riverInfo = getRiverDistInfo(wx, wz);
+    if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < minRiverNorm) return null;
+    if (wz < 430) {
+      const st = getStreamInfo(wx, wz);
+      if (st.streamNorm < minStreamNorm) return null;
+    }
+    const vy = sampleTerrainY(wx, wz);
+    if (vy > maxElev || vy < WATER_LEVEL + 0.35) return null;
+    if (maxSlope < 1.0) {
+      const slopeEst = Math.hypot(
+        sampleTerrainY(wx + 2.0, wz) - sampleTerrainY(wx - 2.0, wz),
+        sampleTerrainY(wx, wz + 2.0) - sampleTerrainY(wx, wz - 2.0)
+      ) / 4.0;
+      if (slopeEst > maxSlope) return null;
+    }
+    return { y: vy, gFactor };
+  }
+
+  function updateProceduralGreenPlain(focusPos) {
+    const fx = focusPos.x;
+    const fz = focusPos.z;
+
+    // 1. Dense tall grass (16m cells, ±96m radius)
+    const gCell = 16;
+    const gCx = Math.floor(fx / gCell);
+    const gCz = Math.floor(fz / gCell);
+    if (gCx !== lastGrassCellX || gCz !== lastGrassCellZ) {
+      lastGrassCellX = gCx;
+      lastGrassCellZ = gCz;
+      let idx = 0;
+      const radius = 6;
+      const maxDist = radius * gCell;
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const cx = gCx + dx;
+          const cz = gCz + dz;
+          const midX = (cx + 0.5) * gCell;
+          const midZ = (cz + 0.5) * gCell;
+          const dist = Math.hypot(midX - fx, midZ - fz);
+          if (dist > maxDist) continue;
+          const centerG = getValleyGrassFactor(midX, midZ);
+          if (centerG < 0.12) continue;
+
+          const countInCell = Math.min(18, Math.floor(6 + centerG * 12));
+          for (let k = 0; k < countInCell && idx < pGrassMax; k++) {
+            const salt = k * 31 + 11;
+            const wx = (cx + hash2D(cx, cz, salt)) * gCell;
+            const wz = (cz + hash2D(cx, cz, salt + 1)) * gCell;
+            const spot = canSpawnGreen(wx, wz, 0.22, 1.24, 1.18, 30, 0.48);
+            if (!spot) continue;
+            const dPt = Math.hypot(wx - fx, wz - fz);
+            const edgeFade = 1 - smoothstep(maxDist - 22, maxDist, dPt);
+            if (edgeFade < 0.05) continue;
+
+            const hRand = hash2D(cx, cz, salt + 2);
+            const sc = (0.78 + spot.gFactor * 0.65) * (0.72 + hRand * 0.72) * edgeFade;
+            dummy.position.set(wx, spot.y - 0.04, wz);
+            dummy.rotation.set(
+              (hash2D(cx, cz, salt + 3) - 0.5) * 0.18,
+              hash2D(cx, cz, salt + 4) * Math.PI * 2,
+              (hash2D(cx, cz, salt + 5) - 0.5) * 0.18
+            );
+            dummy.scale.set(sc * (0.9 + hRand * 0.3), sc * (0.85 + hRand * 0.65), sc * (0.9 + hRand * 0.3));
+            dummy.updateMatrix();
+            pGrassMesh.setMatrixAt(idx, dummy.matrix);
+            const pal = tgCols[Math.floor(hash2D(cx, cz, salt + 6) * tgCols.length)];
+            instColor.copy(pal).offsetHSL(
+              (hash2D(cx, cz, salt + 7) - 0.5) * 0.03,
+              (hash2D(cx, cz, salt + 8) - 0.5) * 0.06,
+              (hash2D(cx, cz, salt + 9) - 0.5) * 0.07
+            );
+            pGrassMesh.setColorAt(idx, instColor);
+            idx++;
+          }
+        }
+      }
+      pGrassMesh.count = idx;
+      pGrassMesh.instanceMatrix.needsUpdate = true;
+      if (pGrassMesh.instanceColor) pGrassMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 2. Wildflowers & meadow shrubs (20m cells, ±80m radius)
+    const fCell = 20;
+    const fCx = Math.floor(fx / fCell);
+    const fCz = Math.floor(fz / fCell);
+    if (fCx !== lastFlowerCellX || fCz !== lastFlowerCellZ) {
+      lastFlowerCellX = fCx;
+      lastFlowerCellZ = fCz;
+      let idx = 0;
+      const radius = 4;
+      const maxDist = radius * fCell;
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const cx = fCx + dx;
+          const cz = fCz + dz;
+          const midX = (cx + 0.5) * fCell;
+          const midZ = (cz + 0.5) * fCell;
+          if (Math.hypot(midX - fx, midZ - fz) > maxDist) continue;
+          if (getValleyGrassFactor(midX, midZ) < 0.28) continue;
+
+          for (let k = 0; k < 6 && idx < pFlowerMax; k++) {
+            const salt = k * 43 + 101;
+            if (hash2D(cx, cz, salt) > 0.72) continue;
+            const wx = (cx + hash2D(cx, cz, salt + 1)) * fCell;
+            const wz = (cz + hash2D(cx, cz, salt + 2)) * fCell;
+            const spot = canSpawnGreen(wx, wz, 0.32, 1.28, 1.25, 28, 0.44);
+            if (!spot) continue;
+            const edgeFade = 1 - smoothstep(maxDist - 18, maxDist, Math.hypot(wx - fx, wz - fz));
+            if (edgeFade < 0.05) continue;
+
+            const isShrub = hash2D(cx, cz, salt + 3) > 0.45;
+            const sc = (isShrub ? 0.75 + hash2D(cx, cz, salt + 4) * 0.95 : 0.4 + hash2D(cx, cz, salt + 4) * 0.42) * edgeFade;
+            dummy.position.set(wx, spot.y - 0.03, wz);
+            dummy.rotation.set(0, hash2D(cx, cz, salt + 5) * Math.PI * 2, 0);
+            dummy.scale.set(sc, sc * (isShrub ? 0.85 : 0.65), sc);
+            dummy.updateMatrix();
+            pFlowerMesh.setMatrixAt(idx, dummy.matrix);
+            const fCol = isShrub
+              ? flowerPalette[4 + Math.floor(hash2D(cx, cz, salt + 6) * 2)]
+              : flowerPalette[Math.floor(hash2D(cx, cz, salt + 6) * 4)];
+            instColor.copy(fCol);
+            pFlowerMesh.setColorAt(idx, instColor);
+            idx++;
+          }
+        }
+      }
+      pFlowerMesh.count = idx;
+      pFlowerMesh.instanceMatrix.needsUpdate = true;
+      if (pFlowerMesh.instanceColor) pFlowerMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 3. Procedural forest pines & meadow oaks (28m cells, ±168m radius)
+    const tCell = 28;
+    const tCx = Math.floor(fx / tCell);
+    const tCz = Math.floor(fz / tCell);
+    if (tCx !== lastTreeCellX || tCz !== lastTreeCellZ) {
+      lastTreeCellX = tCx;
+      lastTreeCellZ = tCz;
+      let pIdx = 0;
+      let oIdx = 0;
+      const radius = 6;
+      const maxDist = radius * tCell;
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const cx = tCx + dx;
+          const cz = tCz + dz;
+          const midX = (cx + 0.5) * tCell;
+          const midZ = (cz + 0.5) * tCell;
+          if (Math.hypot(midX - fx, midZ - fz) > maxDist) continue;
+          if (getValleyGrassFactor(midX, midZ) < 0.35) continue;
+          const grove = forestNoise(midX, midZ);
+
+          // Up to 2 pines per cell
+          for (let k = 0; k < 2 && pIdx < pPineMax; k++) {
+            const salt = k * 59 + 307;
+            if (hash2D(cx, cz, salt) > grove * 0.88 + 0.14) continue;
+            const wx = (cx + hash2D(cx, cz, salt + 1)) * tCell;
+            const wz = (cz + hash2D(cx, cz, salt + 2)) * tCell;
+            if (wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 11.5) continue;
+            const spot = canSpawnGreen(wx, wz, 0.42, 1.38, 1.55, 34, 0.46);
+            if (!spot) continue;
+            const edgeFade = 1 - smoothstep(maxDist - 26, maxDist, Math.hypot(wx - fx, wz - fz));
+            if (edgeFade < 0.08) continue;
+
+            const sc = (0.72 + hash2D(cx, cz, salt + 3) * 0.95) * edgeFade;
+            dummy.position.set(wx, spot.y - 0.22, wz);
+            dummy.rotation.set(
+              (hash2D(cx, cz, salt + 4) - 0.5) * 0.06,
+              hash2D(cx, cz, salt + 5) * Math.PI * 2,
+              (hash2D(cx, cz, salt + 6) - 0.5) * 0.06
+            );
+            dummy.scale.set(sc * 0.95, sc * (0.9 + hash2D(cx, cz, salt + 7) * 0.35), sc * 0.95);
+            dummy.updateMatrix();
+            pPineTrunks.setMatrixAt(pIdx, dummy.matrix);
+            pPineCrowns.setMatrixAt(pIdx, dummy.matrix);
+            instColor.setHSL(0.32 + (hash2D(cx, cz, salt + 8) - 0.5) * 0.05, 0.38, 0.21 + (hash2D(cx, cz, salt + 9) - 0.5) * 0.08);
+            pPineCrowns.setColorAt(pIdx, instColor);
+            pIdx++;
+          }
+
+          // Up to 1 oak per cell
+          if (oIdx < pOakMax && hash2D(cx, cz, 521) < grove * 0.55 + 0.16) {
+            const wx = (cx + hash2D(cx, cz, 522)) * tCell;
+            const wz = (cz + hash2D(cx, cz, 523)) * tCell;
+            if (!(wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 12.5)) {
+              const spot = canSpawnGreen(wx, wz, 0.4, 1.36, 1.5, 25, 0.38);
+              if (spot) {
+                const edgeFade = 1 - smoothstep(maxDist - 26, maxDist, Math.hypot(wx - fx, wz - fz));
+                if (edgeFade >= 0.08) {
+                  const sc = (0.76 + hash2D(cx, cz, 524) * 0.72) * edgeFade;
+                  dummy.position.set(wx, spot.y - 0.18, wz);
+                  dummy.rotation.set(0, hash2D(cx, cz, 525) * Math.PI * 2, 0);
+                  dummy.scale.set(sc, sc * (0.9 + hash2D(cx, cz, 526) * 0.25), sc);
+                  dummy.updateMatrix();
+                  pOakTrunks.setMatrixAt(oIdx, dummy.matrix);
+                  pOakCrowns.setMatrixAt(oIdx, dummy.matrix);
+                  const hue = hash2D(cx, cz, 527) > 0.8 ? 0.16 : 0.27;
+                  instColor.setHSL(hue + (hash2D(cx, cz, 528) - 0.5) * 0.05, 0.36, 0.30 + (hash2D(cx, cz, 529) - 0.5) * 0.08);
+                  pOakCrowns.setColorAt(oIdx, instColor);
+                  oIdx++;
+                }
+              }
+            }
+          }
+        }
+      }
+      pPineTrunks.count = pIdx;
+      pPineCrowns.count = pIdx;
+      pPineTrunks.instanceMatrix.needsUpdate = true;
+      pPineCrowns.instanceMatrix.needsUpdate = true;
+      if (pPineCrowns.instanceColor) pPineCrowns.instanceColor.needsUpdate = true;
+
+      pOakTrunks.count = oIdx;
+      pOakCrowns.count = oIdx;
+      pOakTrunks.instanceMatrix.needsUpdate = true;
+      pOakCrowns.instanceMatrix.needsUpdate = true;
+      if (pOakCrowns.instanceColor) pOakCrowns.instanceColor.needsUpdate = true;
+    }
+
+    // 4. Procedural mossy stones & stream rocks (24m cells, ±120m radius)
+    const rCell = 24;
+    const rCx = Math.floor(fx / rCell);
+    const rCz = Math.floor(fz / rCell);
+    if (rCx !== lastRockCellX || rCz !== lastRockCellZ) {
+      lastRockCellX = rCx;
+      lastRockCellZ = rCz;
+      let idx = 0;
+      const radius = 5;
+      const maxDist = radius * rCell;
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const cx = rCx + dx;
+          const cz = rCz + dz;
+          const midX = (cx + 0.5) * rCell;
+          const midZ = (cz + 0.5) * rCell;
+          if (Math.hypot(midX - fx, midZ - fz) > maxDist) continue;
+          if (getValleyGrassFactor(midX, midZ) < 0.25) continue;
+
+          for (let k = 0; k < 3 && idx < pRockMax; k++) {
+            const salt = k * 71 + 701;
+            const wx = (cx + hash2D(cx, cz, salt)) * rCell;
+            const wz = (cz + hash2D(cx, cz, salt + 1)) * rCell;
+            const stNorm = wz < 430 ? getStreamInfo(wx, wz).streamNorm : 99;
+            const prob = stNorm < 2.2 ? 0.85 : 0.32;
+            if (hash2D(cx, cz, salt + 2) > prob) continue;
+            const spot = canSpawnGreen(wx, wz, 0.28, 1.18, 0.75, 34, 0.9);
+            if (!spot) continue;
+            const sx = 0.45 + hash2D(cx, cz, salt + 3) * 1.45;
+            const sy = 0.3 + hash2D(cx, cz, salt + 4) * 0.95;
+            const sz = 0.45 + hash2D(cx, cz, salt + 5) * 1.35;
+            dummy.position.set(wx, spot.y + sy * 0.24, wz);
+            dummy.rotation.set(
+              hash2D(cx, cz, salt + 6) * 0.4,
+              hash2D(cx, cz, salt + 7) * Math.PI * 2,
+              hash2D(cx, cz, salt + 8) * 0.4
+            );
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            pRockMesh.setMatrixAt(idx, dummy.matrix);
+            instColor.setHSL(0.32 + (hash2D(cx, cz, salt + 9) - 0.5) * 0.14, 0.08 + hash2D(cx, cz, salt + 10) * 0.08, 0.43 + (hash2D(cx, cz, salt + 11) - 0.5) * 0.16);
+            pRockMesh.setColorAt(idx, instColor);
+            idx++;
+          }
+        }
+      }
+      pRockMesh.count = idx;
+      pRockMesh.instanceMatrix.needsUpdate = true;
+      if (pRockMesh.instanceColor) pRockMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  // Prime the procedural green-plain streamer on load
+  updateProceduralGreenPlain({ x: 0, z: 0 });
+
   // 8. Instanced Layered Desert Yucca / Agave Rosettes (240 plants * 12 blades in 1 draw call)
   const agaveParts = [];
   for (let b = 0; b < 12; b++) {
@@ -3356,6 +3713,9 @@ export function createWesternTown() {
 
     // Step real-time Verlet cloth simulation across the whole world
     clothSim.update(dt, elapsed, playerPos);
+
+    // Stream dense procedural grass, wildflowers, trees & stones around the player on the green plain
+    updateProceduralGreenPlain(playerPos);
   }
 
   // Exact ground height helper matching terrain deformation
