@@ -7,7 +7,7 @@ import { createOldShatterhandCharacter } from './character.js?v=36';
 import { createWesternTown } from './town.js?v=42';
 import { setTextureAnisotropy } from './textures.js?v=36';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
-import { createHDRISky } from './sky.js?v=2';
+import { createHDRISky } from './sky.js?v=3';
 import { createDustSystem } from './dust.js?v=1';
 import { createWorldMap } from './map.js?v=3';
 
@@ -971,6 +971,9 @@ function animate() {
   smoothLookAt.lerp(desiredLookAt, Math.min(1, dt * 20));
   camera.position.copy(smoothCamPos);
   camera.lookAt(smoothLookAt);
+
+  // Keep sky dome centered on camera so the sky covers the entire world infinitely
+  hdriSky.skyMesh.position.copy(camera.position);
 
   if (isPlaying) {
     updateHUD(isGrounded ? speedMode : 'Skok');

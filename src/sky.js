@@ -258,7 +258,7 @@ export function createHDRISky(renderer, scene) {
     fragmentShader: SKY_FRAGMENT_SHADER,
   });
 
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(340, 64, 48), skyMat);
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1100, 64, 48), skyMat);
   skyMesh.frustumCulled = false;
   scene.add(skyMesh);
 
