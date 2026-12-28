@@ -184,10 +184,10 @@ function buildHighPolyHorseBody(radialSegs = 40, lengthSegs = 92) {
     { z:  1.01, y: 0.94, rx: 0.112, ryT: 0.16, ryB: 0.118, dark: 0.0 },  // narrow throatlatch!
     { z:  1.06, y: 1.05, rx: 0.156, ryT: 0.14, ryB: 0.225, dark: 0.0 },  // bold poll & deep rounded horse jowl
     { z:  1.20, y: 0.98, rx: 0.152, ryT: 0.118, ryB: 0.205, dark: 0.0 }, // broad flat forehead & cheek
-    { z:  1.36, y: 0.84, rx: 0.092, ryT: 0.088, ryB: 0.112, dark: 0.10 },// crisp facial taper
-    { z:  1.54, y: 0.68, rx: 0.068, ryT: 0.072, ryB: 0.076, dark: 0.38 },// long straight horse bridge
-    { z:  1.69, y: 0.54, rx: 0.084, ryT: 0.074, ryB: 0.082, dark: 0.80 },// bold flared equine muzzle
-    { z:  1.75, y: 0.48, rx: 0.032, ryT: 0.028, ryB: 0.032, dark: 0.92 },// squared muzzle cap
+    { z:  1.31, y: 0.86, rx: 0.098, ryT: 0.092, ryB: 0.122, dark: 0.10 },// crisp shorter facial taper
+    { z:  1.42, y: 0.74, rx: 0.074, ryT: 0.076, ryB: 0.082, dark: 0.36 },// compact horse bridge
+    { z:  1.52, y: 0.63, rx: 0.080, ryT: 0.072, ryB: 0.078, dark: 0.78 },// flared compact equine muzzle
+    { z:  1.56, y: 0.59, rx: 0.032, ryT: 0.028, ryB: 0.032, dark: 0.92 },// rounded muzzle cap
   ];
 
   const count = stations.length - 1;
@@ -759,10 +759,10 @@ export function createHorse(preset, x, z, rotY = 0) {
       metalness: 0.02,
     });
     const blazeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.095, 0.155),
-      new THREE.Vector3(0, -0.05, 0.285),
-      new THREE.Vector3(0, -0.22, 0.435),
-      new THREE.Vector3(0, -0.37, 0.565),
+      new THREE.Vector3(0, 0.085, 0.14),
+      new THREE.Vector3(0, -0.04, 0.23),
+      new THREE.Vector3(0, -0.17, 0.33),
+      new THREE.Vector3(0, -0.28, 0.415),
     ]);
     const blaze = new THREE.Mesh(new THREE.TubeGeometry(blazeCurve, 12, 0.034, 8, false), blazeMat);
     blaze.scale.set(1.15, 1.0, 0.55);
@@ -771,27 +771,27 @@ export function createHorse(preset, x, z, rotY = 0) {
 
   // Bold sculpted dark flared nostrils, upper lip overhang & rounded chin
   [-1, 1].forEach((side) => {
-    const flare = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), muzzleDetailMat);
-    flare.scale.set(0.92, 1.18, 1.38);
-    flare.position.set(side * 0.074, -0.45, 0.61);
+    const flare = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 10), muzzleDetailMat);
+    flare.scale.set(0.92, 1.15, 1.32);
+    flare.position.set(side * 0.070, -0.355, 0.445);
     headBone.add(flare);
 
-    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), nostrilMat);
-    nostril.scale.set(0.68, 1.32, 1.18);
-    nostril.position.set(side * 0.088, -0.452, 0.625);
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.021, 10, 8), nostrilMat);
+    nostril.scale.set(0.68, 1.28, 1.15);
+    nostril.position.set(side * 0.084, -0.358, 0.458);
     nostril.rotation.y = side * 0.35;
     nostril.rotation.z = side * -0.2;
     headBone.add(nostril);
   });
 
-  const upperLip = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), muzzleDetailMat);
-  upperLip.scale.set(1.22, 0.64, 1.14);
-  upperLip.position.set(0, -0.515, 0.665);
+  const upperLip = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 12), muzzleDetailMat);
+  upperLip.scale.set(1.18, 0.62, 1.08);
+  upperLip.position.set(0, -0.405, 0.485);
   headBone.add(upperLip);
 
-  const lowerChin = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), muzzleDetailMat);
-  lowerChin.scale.set(1.08, 0.74, 0.94);
-  lowerChin.position.set(0, -0.57, 0.61);
+  const lowerChin = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), muzzleDetailMat);
+  lowerChin.scale.set(1.06, 0.72, 0.90);
+  lowerChin.position.set(0, -0.455, 0.44);
   headBone.add(lowerChin);
 
   // Forelock hair sweeping gently over the broad forehead
@@ -803,9 +803,9 @@ export function createHorse(preset, x, z, rotY = 0) {
   headBone.add(new THREE.Mesh(new THREE.TubeGeometry(foreCurve, 8, 0.032, 8, false), maneMat));
 
   // Bolder fitted Western leather bridle (browband, cheek straps, brass bit rings, noseband)
-  const noseband = new THREE.Mesh(new THREE.TorusGeometry(0.086, 0.014, 8, 22), saddleMat);
-  noseband.position.set(0, -0.35, 0.50);
-  noseband.rotation.x = 0.76;
+  const noseband = new THREE.Mesh(new THREE.TorusGeometry(0.084, 0.014, 8, 22), saddleMat);
+  noseband.position.set(0, -0.275, 0.365);
+  noseband.rotation.x = 0.78;
   headBone.add(noseband);
 
   const headstall = new THREE.Mesh(new THREE.TorusGeometry(0.156, 0.013, 8, 22), saddleMat);
@@ -823,14 +823,14 @@ export function createHorse(preset, x, z, rotY = 0) {
   [-1, 1].forEach((side) => {
     const cheekCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(side * 0.14, 0.09, 0.07),
-      new THREE.Vector3(side * 0.122, -0.15, 0.28),
-      new THREE.Vector3(side * 0.094, -0.44, 0.51),
+      new THREE.Vector3(side * 0.122, -0.12, 0.22),
+      new THREE.Vector3(side * 0.092, -0.34, 0.38),
     ]);
     const cheekStrap = new THREE.Mesh(new THREE.TubeGeometry(cheekCurve, 10, 0.012, 6, false), saddleMat);
     headBone.add(cheekStrap);
 
     const bitRing = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.007, 8, 14), bridleBrassMat);
-    bitRing.position.set(side * 0.096, -0.45, 0.52);
+    bitRing.position.set(side * 0.094, -0.35, 0.385);
     bitRing.rotation.y = Math.PI / 2;
     headBone.add(bitRing);
 
