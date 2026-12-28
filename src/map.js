@@ -136,11 +136,31 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
             b = b * (1 - sh * 0.45) + 102 * (sh * 0.45);
           }
         } else {
-          // Rising foothills -> massive rocky mountain ridges
+          // Rising foothills -> red-rock desert cliffs OR gray alpine granite & snow on the green side
           const mt = Math.min(1, (h - 14) / 96);
           r = 186 - mt * 66;
           g = 132 - mt * 52;
           b = 92 - mt * 34;
+          if (mapData.getRingRadius && riverInfo) {
+            const rad = Math.hypot(wx, wz);
+            const ringR = mapData.getRingRadius(Math.atan2(wz, wx));
+            const northGreen = wz < riverInfo.rCenterZ - 15;
+            if (northGreen && rad > ringR - 14) {
+              const sideT = Math.min(1, (rad - (ringR - 14)) / 32);
+              let ar = 122 - mt * 18;
+              let ag = 128 - mt * 16;
+              let ab = 136 - mt * 14;
+              if (h > 56) {
+                const sn = Math.min(1, (h - 56) / 24);
+                ar = ar * (1 - sn) + 236 * sn;
+                ag = ag * (1 - sn) + 244 * sn;
+                ab = ab * (1 - sn) + 250 * sn;
+              }
+              r = r * (1 - sideT) + ar * sideT;
+              g = g * (1 - sideT) + ag * sideT;
+              b = b * (1 - sideT) + ab * sideT;
+            }
+          }
         }
 
         const idx = (py * BASE_SIZE + px) * 4;

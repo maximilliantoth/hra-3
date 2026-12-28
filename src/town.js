@@ -1346,14 +1346,22 @@ export function createWesternTown() {
   const colLushGrass = new THREE.Color(0x2d8030);
   const colBankSand = new THREE.Color(0xc2a77f);
   const colRiverBed = new THREE.Color(0x3a524f);
+  // Cool alpine granite & snow (slightly cool-tinted to counter warm sand PBR base)
+  const colGrayTalus = new THREE.Color(0x8a959a);
+  const colGrayRock = new THREE.Color(0x6d7d8a);
+  const colDarkGrayCliff = new THREE.Color(0x434f5a);
+  const colSnow = new THREE.Color(0xeaf4ff);
   const tmpTerrainCol = new THREE.Color();
   const tmpGrassCol = new THREE.Color();
+  const tmpAlpineCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
     const vx = posAttr.getX(i);
     const y = posAttr.getY(i);
     const vz = posAttr.getZ(i);
+    const nx = normAttr.getX(i);
     const ny = normAttr.getY(i);
+    const nz = normAttr.getZ(i);
     const slope = THREE.MathUtils.clamp((1 - ny) * 2.8, 0, 1);
 
     tmpTerrainCol.copy(colSand);
@@ -1369,6 +1377,41 @@ export function createWesternTown() {
     }
     if (y > 72) {
       tmpTerrainCol.lerp(colRidge, smoothstep(72, 118, y) * 0.5);
+    }
+
+    // Mountains seen from the green side (outer/north face north of the river): gray granite + snowy peaks
+    const riverInfo = getRiverDistInfo(vx, vz);
+    const rVert = Math.hypot(vx, vz);
+    const angVert = Math.atan2(vz, vx);
+    const ringR = getRingRadius(angVert);
+    const greenSideNorth = smoothstep(riverInfo.rCenterZ + 12, riverInfo.rCenterZ - 55, vz);
+    if (y > 12 && greenSideNorth > 0.01 && rVert > ringR - 26) {
+      const outDirX = rVert > 0.01 ? vx / rVert : 0;
+      const outDirZ = rVert > 0.01 ? vz / rVert : 0;
+      const outwardFacing = smoothstep(-0.22, 0.45, nx * outDirX + nz * outDirZ);
+      const outerSide = smoothstep(ringR - 14, ringR + 20, rVert);
+      const greenMtnMask = THREE.MathUtils.clamp(
+        greenSideNorth * Math.max(outerSide, smoothstep(ringR - 26, ringR + 4, rVert) * outwardFacing * 0.92),
+        0,
+        1
+      );
+      if (greenMtnMask > 0.01) {
+        tmpAlpineCol.copy(colGrayTalus);
+        tmpAlpineCol.lerp(colGrayRock, Math.max(smoothstep(20, 48, y), smoothstep(0.22, 0.68, slope)));
+        if (slope > 0.48) {
+          tmpAlpineCol.lerp(colDarkGrayCliff, smoothstep(0.48, 0.92, slope) * 0.55);
+        }
+        // Organic snowline on upper alpine peaks (leaving steepest cliff faces partly rocky)
+        const snowNoise = Math.sin(vx * 0.045 + vz * 0.038) * 6.5 + Math.cos(vx * 0.09 - vz * 0.07) * 3.5;
+        const snowElev = smoothstep(50 + snowNoise, 76 + snowNoise, y);
+        const snowSlope = 1 - smoothstep(0.58, 0.95, slope) * 0.52;
+        const snowMix = snowElev * snowSlope;
+        if (snowMix > 0.01) {
+          tmpAlpineCol.lerp(colSnow, snowMix);
+        }
+        const hFade = smoothstep(12, 28, y);
+        tmpTerrainCol.lerp(tmpAlpineCol, greenMtnMask * hFade);
+      }
     }
 
     // Gradual desert -> dry olive -> green meadow grass inside the narrow northern valley & beyond the mountains
@@ -1388,7 +1431,6 @@ export function createWesternTown() {
     }
 
     // Wet sandy bank & dark silt bed for the big border river and southern lake
-    const riverInfo = getRiverDistInfo(vx, vz);
     if (riverInfo.waterNorm < 1.55) {
       const bankMix = 1 - smoothstep(0.95, 1.48, riverInfo.waterNorm);
       tmpTerrainCol.lerp(colBankSand, bankMix * 0.65);
@@ -1497,7 +1539,16 @@ export function createWesternTown() {
     const colCliff = new THREE.Color(0xf2e4d6);
     const colBandDark = new THREE.Color(0x9e7a66);
     const colCap = new THREE.Color(0xc8a484);
+    const colPeakRed = new THREE.Color(0xb66c44);
+    const colPeakRedDark = new THREE.Color(0x884c30);
+    const colPeakGray = new THREE.Color(0x6e7b85);
+    const colPeakGrayDark = new THREE.Color(0x46515b);
+    const colPeakSnow = new THREE.Color(0xf0f7ff);
     const tmpCol = new THREE.Color();
+    const tmpAlpinePeak = new THREE.Color();
+    const rotY = seed * 0.7;
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -1565,13 +1616,38 @@ export function createWesternTown() {
       uv.setXY(i, uVal, vVal);
 
       // Height-based vertex coloring multiplied by PBR rock texture
-      if (t < 0.22) {
-        tmpCol.copy(colSand).lerp(colCliff, t / 0.22);
-      } else if (t < 0.85) {
-        const band = 0.5 + 0.5 * Math.sin(t * Math.PI * 10 + seed * 0.9);
-        tmpCol.copy(colCliff).lerp(colBandDark, band * 0.38);
+      if (!isPeak) {
+        if (t < 0.22) {
+          tmpCol.copy(colSand).lerp(colCliff, t / 0.22);
+        } else if (t < 0.85) {
+          const band = 0.5 + 0.5 * Math.sin(t * Math.PI * 10 + seed * 0.9);
+          tmpCol.copy(colCliff).lerp(colBandDark, band * 0.38);
+        } else {
+          tmpCol.copy(colCliff).lerp(colCap, (t - 0.85) / 0.15);
+        }
       } else {
-        tmpCol.copy(colCliff).lerp(colCap, (t - 0.85) / 0.15);
+        // World-space side check: desert red-rock facing inward vs gray granite + snow facing green side
+        const wx = m.x + nx * cosR + nz * sinR;
+        const wz = m.z - nx * sinR + nz * cosR;
+        const rWorld = Math.hypot(wx, wz);
+        const rCenter = Math.hypot(m.x, m.z);
+        const riverPeak = getRiverDistInfo(wx, wz);
+        const northGreen = smoothstep(riverPeak.rCenterZ + 12, riverPeak.rCenterZ - 55, wz);
+        const outwardMask = smoothstep(rCenter - 12, rCenter + 16, rWorld);
+        const alpineSide = northGreen * outwardMask;
+
+        const band = 0.5 + 0.5 * Math.sin(t * Math.PI * 10 + seed * 0.9);
+        tmpCol.copy(colPeakRed).lerp(colPeakRedDark, band * 0.42);
+
+        if (alpineSide > 0.01) {
+          tmpAlpinePeak.copy(colPeakGray).lerp(colPeakGrayDark, band * 0.45);
+          const snowN = Math.sin(ang * 5 + seed * 1.4) * 0.07;
+          const snowT = smoothstep(0.56 + snowN, 0.78 + snowN, t);
+          if (snowT > 0.01) {
+            tmpAlpinePeak.lerp(colPeakSnow, snowT);
+          }
+          tmpCol.lerp(tmpAlpinePeak, alpineSide);
+        }
       }
       // Subtle ambient darkening inside vertical erosion gullies
       const aoTint = THREE.MathUtils.clamp(1 + gully * 1.9, 0.72, 1.0);
@@ -1631,8 +1707,14 @@ export function createWesternTown() {
     { x: 292, z: -235, rTop: 26, rBot: 88, h: 155 },
     { x: 162, z: -338, rTop: 20, rBot: 82, h: 144 },
   ];
+  const peakNeutralMat = makePBRMaterial(createDesertRockPBR('#d8d8d8', 813, 3, 2), {
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    aoMapIntensity: 0.9,
+    vertexColors: true,
+    roughness: 0.92,
+  });
   peakConfigs.forEach((m, i) => {
-    const peak = buildRealisticMesa(m, i + 21, mesaMats[(i + 1) % mesaMats.length], true);
+    const peak = buildRealisticMesa(m, i + 21, peakNeutralMat, true);
     group.add(peak);
   });
 
@@ -2197,6 +2279,7 @@ export function createWesternTown() {
     oasis: null,
     getValleyGrassFactor,
     getRiverDistInfo,
+    getRingRadius,
     waterLevel: WATER_LEVEL,
   };
   mapData.buildings.push({
