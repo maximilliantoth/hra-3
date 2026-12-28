@@ -576,31 +576,7 @@ function createWesternBuilding(config, shared) {
     sRail.rotation.x = -railAngle;
   }
 
-  // Painted Western signboard
-  if (signTitle) {
-    const signTex = createSignTexture(signTitle, signSub, {
-      bg: isSaloon ? '#4d1f14' : '#332116',
-      border: isSaloon ? '#f0be67' : '#c99749',
-      textColor: '#f8e6c6',
-      subColor: '#f0be67',
-      titleFont: isSaloon ? 'bold 54px Georgia, serif' : 'bold 44px Georgia, serif',
-    });
-    const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.78 });
-    const signW = isSaloon ? width * 0.78 : width * 0.66;
-    const signH = isSaloon ? 2.1 : 1.55;
-    const signY = isSaloon ? floorHeight * 2.15 + 1.25 : porchRoofY + 1.68;
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(signW, signH, 0.16), [
-      trimMat,
-      trimMat,
-      trimMat,
-      trimMat,
-      signMat,
-      trimMat,
-    ]);
-    signBoard.position.set(0, signY, halfD + 0.18);
-    signBoard.castShadow = true;
-    group.add(signBoard);
-  }
+  // Painted Western signboards removed per user request
 
   // Warm porch lanterns flanking the doorway
   addLantern(group, -1.65, porchH + 2.35, halfD + 0.35, shared.lanternGlowMat, shared.ironMat, shared.lanternLights, isSaloon);

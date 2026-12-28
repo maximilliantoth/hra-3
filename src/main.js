@@ -7,11 +7,6 @@ const canvas = document.getElementById('game-canvas');
 const startOverlay = document.getElementById('start-overlay');
 const playBtn = document.getElementById('play-btn');
 const hud = document.getElementById('hud');
-const compassHeading = document.getElementById('compass-heading');
-const locationBanner = document.getElementById('location-banner');
-const locationName = document.getElementById('location-name');
-const locationSub = document.getElementById('location-sub');
-const speedChip = document.getElementById('speed-chip');
 
 // --- Renderer ---
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -176,27 +171,10 @@ window.addEventListener('mouseup', () => {
 
 window.addEventListener('mousemove', (e) => {
   if (!isPlaying) return;
-  if (document.pointerLockElement === canvas) {
-    handleLookDelta(e.movementX, e.movementY);
-  } else if (isDragging) {
+  if (isDragging) {
     handleLookDelta(e.clientX - lastMouseX, e.clientY - lastMouseY);
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
-  }
-});
-
-canvas.addEventListener('click', () => {
-  if (isPlaying && !document.pointerLockElement && canvas.requestPointerLock) {
-    try {
-      const maybePromise = canvas.requestPointerLock();
-      if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          // Fallback drag-look continues working seamlessly
-        });
-      }
-    } catch {
-      // Fallback drag-look continues working seamlessly
-    }
   }
 });
 
@@ -257,34 +235,8 @@ function resolveCollisions(pos, radius = 0.45) {
   pos.z = THREE.MathUtils.clamp(pos.z, -worldLimit, worldLimit);
 }
 
-// --- Compass & Location Banner ---
-const directions = ['S', 'SV', 'V', 'JV', 'J', 'JZ', 'Z', 'SZ'];
-function updateHUD(speedMode) {
-  // Normalize camera yaw so 0 = North (-Z)
-  let deg = ((-camYaw * 180) / Math.PI) % 360;
-  if (deg < 0) deg += 360;
-  const idx = Math.round(deg / 45) % 8;
-  compassHeading.textContent = directions[idx];
-  speedChip.textContent = speedMode;
-
-  let nearest = null;
-  let bestDist = Infinity;
-  for (let i = 0; i < town.locations.length; i++) {
-    const loc = town.locations[i];
-    const d = Math.hypot(playerPos.x - loc.x, playerPos.z - loc.z);
-    if (d < loc.radius && d < bestDist) {
-      bestDist = d;
-      nearest = loc;
-    }
-  }
-  if (nearest) {
-    locationName.textContent = nearest.name;
-    locationSub.textContent = nearest.subtitle;
-    locationBanner.classList.remove('hidden');
-  } else {
-    locationBanner.classList.add('hidden');
-  }
-}
+// --- HUD disabled for clean view ---
+function updateHUD() {}
 
 // --- Shortest Angle Helper ---
 function lerpAngle(a, b, t) {
