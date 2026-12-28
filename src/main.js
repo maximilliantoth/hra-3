@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=5';
-import { createWesternTown } from './town.js?v=5';
+import { createOldShatterhandCharacter } from './character.js?v=6';
+import { createWesternTown } from './town.js?v=6';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -150,10 +150,12 @@ window.addEventListener('keyup', (e) => {
 });
 
 function handleLookDelta(dx, dy) {
-  const sensitivity = 0.0036;
-  camYaw -= dx * sensitivity;
+  // One comfortable swipe (~40% of screen width) rotates ~180 degrees (PI rad)
+  const yawSens = Math.PI / Math.max(260, window.innerWidth * 0.4);
+  const pitchSens = Math.PI / Math.max(260, window.innerHeight * 0.7);
+  camYaw -= dx * yawSens;
   // Allow looking smoothly upward (-0.55 rad) at rooftops & sky, and downward (1.15 rad)
-  camPitch = THREE.MathUtils.clamp(camPitch + dy * sensitivity, -0.55, 1.15);
+  camPitch = THREE.MathUtils.clamp(camPitch + dy * pitchSens, -0.55, 1.15);
 }
 
 canvas.addEventListener('mousedown', (e) => {
@@ -296,10 +298,10 @@ function animate() {
 
   // Allow smooth keyboard camera turning (Q/E left/right, R/F up/down)
   if (isPlaying) {
-    if (keys['KeyQ']) camYaw += 2.2 * dt;
-    if (keys['KeyE']) camYaw -= 2.2 * dt;
-    if (keys['KeyR']) camPitch = THREE.MathUtils.clamp(camPitch - 1.4 * dt, -0.55, 1.15);
-    if (keys['KeyF']) camPitch = THREE.MathUtils.clamp(camPitch + 1.4 * dt, -0.55, 1.15);
+    if (keys['KeyQ']) camYaw += 3.4 * dt;
+    if (keys['KeyE']) camYaw -= 3.4 * dt;
+    if (keys['KeyR']) camPitch = THREE.MathUtils.clamp(camPitch - 2.2 * dt, -0.55, 1.15);
+    if (keys['KeyF']) camPitch = THREE.MathUtils.clamp(camPitch + 2.2 * dt, -0.55, 1.15);
   }
 
   // Smooth zoom distance target
@@ -440,8 +442,8 @@ function animate() {
     );
   }
 
-  smoothCamPos.lerp(desiredCamPos, Math.min(1, dt * 8.5));
-  smoothLookAt.lerp(desiredLookAt, Math.min(1, dt * 10));
+  smoothCamPos.lerp(desiredCamPos, Math.min(1, dt * 18));
+  smoothLookAt.lerp(desiredLookAt, Math.min(1, dt * 20));
   camera.position.copy(smoothCamPos);
   camera.lookAt(smoothLookAt);
 
