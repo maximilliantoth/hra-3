@@ -704,6 +704,389 @@ function createWesternBuilding(config, shared) {
   };
 }
 
+// --- Iconic Small Frontier Western Wooden Church ---
+function createWesternChurch(cfg, shared) {
+  const {
+    x = 15.6,
+    z = -40.8,
+    rotY = 0,
+    width = 6.2,
+    depth = 9.0,
+    wallH = 4.6,
+    porchDepth = 2.0,
+  } = cfg;
+
+  const group = new THREE.Group();
+  group.name = 'WesternChurch';
+  group.position.set(x, 0, z);
+  group.rotation.y = rotY;
+
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+  const porchH = 0.34;
+  const wallCenterY = porchH + wallH * 0.5;
+
+  // Classic sun-bleached whitewashed timber planks
+  const whiteWallMat = makePBRMaterial(createWoodPlankPBR('#e6dcc6', 701, true, 3, 2), {
+    normalScale: new THREE.Vector2(0.82, 0.82),
+    roughness: 0.94,
+  });
+  const whiteTrimMat = makePBRMaterial(createWoodPlankPBR('#d8ccb2', 702, false, 2, 1), {
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughness: 0.9,
+  });
+  const darkTrimMat = makePBRMaterial(createWoodPlankPBR('#5a3b24', 703, true, 1, 2), {
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 0.88,
+  });
+  const doorWoodMat = makePBRMaterial(createWoodPlankPBR('#4f311c', 704, true, 1, 2), {
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.82,
+  });
+  const roofMat = makePBRMaterial(createRoofPBR('#3d3028', 705, 3, 2), {
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughness: 0.92,
+  });
+  const plinthMat = makePBRMaterial(createStonePBR('#9e8568', 706, 3, 1), {
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.95,
+  });
+  const brassBellMat = new THREE.MeshStandardMaterial({
+    color: 0xc29848,
+    metalness: 0.86,
+    roughness: 0.32,
+  });
+  const crossWoodMat = makePBRMaterial(createWoodPlankPBR('#f0e8d4', 707, true, 1, 1), {
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.78,
+  });
+
+  // Stone foundation plinth under nave
+  addBox(group, width + 0.24, porchH + 0.08, depth + 0.24, plinthMat, 0, (porchH + 0.08) * 0.5, 0, true);
+
+  // Main whitewashed wooden nave
+  addBox(group, width, wallH, depth, whiteWallMat, 0, wallCenterY, 0, true);
+
+  // Vertical corner pilasters & board-and-batten accent ribs
+  const cornerPosts = [
+    [-halfW, -halfD],
+    [halfW, -halfD],
+    [-halfW, halfD],
+    [halfW, halfD],
+  ];
+  cornerPosts.forEach(([px, pz]) => {
+    addBox(group, 0.22, wallH + 0.08, 0.22, whiteTrimMat, px, wallCenterY, pz, true);
+  });
+
+  // Subtle horizontal eaves trim band around nave top
+  addBox(group, width + 0.28, 0.16, depth + 0.28, darkTrimMat, 0, porchH + wallH, 0, true);
+
+  // Triangular front & rear gables using ExtrudeGeometry
+  const roofPeakH = 2.65;
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-halfW, 0);
+  gableShape.lineTo(halfW, 0);
+  gableShape.lineTo(0, roofPeakH);
+  gableShape.closePath();
+
+  const gableGeo = new THREE.ExtrudeGeometry(gableShape, {
+    depth: depth,
+    bevelEnabled: false,
+  });
+  gableGeo.translate(0, 0, -halfD);
+  const gableMesh = new THREE.Mesh(gableGeo, whiteWallMat);
+  gableMesh.position.y = porchH + wallH;
+  gableMesh.castShadow = true;
+  gableMesh.receiveShadow = true;
+  group.add(gableMesh);
+
+  // Pitched shingle roof slopes with generous frontier eaves overhang
+  const overhangX = 0.55;
+  const overhangZ = 0.55;
+  const slopeLen = Math.hypot(halfW + overhangX, roofPeakH * ((halfW + overhangX) / halfW));
+  const roofAngle = Math.atan2(roofPeakH, halfW);
+  const roofLenZ = depth + overhangZ * 2;
+  const slopeThickness = 0.16;
+
+  [-1, 1].forEach((side) => {
+    const slope = new THREE.Mesh(
+      new THREE.BoxGeometry(slopeLen, slopeThickness, roofLenZ),
+      roofMat
+    );
+    const midX = side * (halfW + overhangX) * 0.5;
+    const midY = porchH + wallH + roofPeakH - Math.abs(midX) * Math.tan(roofAngle) + 0.06;
+    slope.position.set(midX, midY, 0);
+    slope.rotation.z = -side * roofAngle;
+    slope.castShadow = true;
+    slope.receiveShadow = true;
+    group.add(slope);
+
+    // Dark timber fascia edge along front and back gable overhang
+    [-1, 1].forEach((fz) => {
+      const fascia = new THREE.Mesh(
+        new THREE.BoxGeometry(slopeLen, 0.2, 0.12),
+        darkTrimMat
+      );
+      fascia.position.set(midX, midY - 0.05, fz * (halfD + overhangZ));
+      fascia.rotation.z = -side * roofAngle;
+      fascia.castShadow = true;
+      group.add(fascia);
+    });
+  });
+
+  // Roof ridge cap beam
+  addBox(group, 0.22, 0.18, roofLenZ + 0.06, darkTrimMat, 0, porchH + wallH + roofPeakH + 0.14, 0, true);
+
+  // --- Front Porch & Wide Wooden Steps ---
+  addBox(group, width + 0.1, porchH, porchDepth, shared.porchDeckMat, 0, porchH * 0.5, halfD + porchDepth * 0.5, true);
+  // Two wide steps stepping down to the desert sand
+  addBox(group, 2.8, porchH * 0.62, 0.42, shared.porchDeckMat, 0, porchH * 0.31, halfD + porchDepth + 0.2, true);
+  addBox(group, 3.05, porchH * 0.3, 0.44, shared.porchDeckMat, 0, porchH * 0.15, halfD + porchDepth + 0.62, true);
+
+  // Subtle porch canopy / awning supported by 4 wooden posts
+  const canopyY = porchH + 2.9;
+  const canopySlope = new THREE.Mesh(
+    new THREE.BoxGeometry(width + 0.45, 0.12, porchDepth + 0.35),
+    roofMat
+  );
+  canopySlope.position.set(0, canopyY, halfD + porchDepth * 0.5);
+  canopySlope.rotation.x = 0.14;
+  canopySlope.castShadow = true;
+  canopySlope.receiveShadow = true;
+  group.add(canopySlope);
+
+  [-halfW + 0.18, -1.55, 1.55, halfW - 0.18].forEach((px) => {
+    const postH = canopyY - porchH - 0.12;
+    addBox(group, 0.16, postH, 0.16, whiteTrimMat, px, porchH + postH * 0.5, halfD + porchDepth - 0.14, true);
+    // Decorative angled knee braces
+    addBox(group, 0.1, 0.55, 0.1, darkTrimMat, px, canopyY - 0.42, halfD + porchDepth - 0.34, false).rotation.x = -0.65;
+  });
+
+  // Low front porch railings flanking the center entrance steps
+  [-1, 1].forEach((side) => {
+    const rx = side * 2.22;
+    addBox(group, 1.48, 0.08, 0.1, whiteTrimMat, rx, porchH + 0.84, halfD + porchDepth - 0.14, true);
+    addBox(group, 1.48, 0.07, 0.08, whiteTrimMat, rx, porchH + 0.18, halfD + porchDepth - 0.14, false);
+    for (let b = -2; b <= 2; b++) {
+      addBox(group, 0.06, 0.68, 0.06, whiteTrimMat, rx + b * 0.28, porchH + 0.51, halfD + porchDepth - 0.14, false);
+    }
+  });
+
+  // --- Front Double Doors & Pointed/Arched Transom ---
+  const doorW = 1.68;
+  const doorH = 2.42;
+  addBox(group, doorW + 0.24, doorH + 0.18, 0.14, darkTrimMat, 0, porchH + doorH * 0.5 + 0.06, halfD + 0.05, true);
+  // Left and right paneled door leaves
+  [-0.41, 0.41].forEach((dx) => {
+    addBox(group, 0.78, doorH - 0.04, 0.08, doorWoodMat, dx, porchH + doorH * 0.5, halfD + 0.09, true);
+    // Raised vertical panel framing
+    addBox(group, 0.52, 0.9, 0.04, darkTrimMat, dx, porchH + 1.72, halfD + 0.12, false);
+    addBox(group, 0.52, 0.82, 0.04, darkTrimMat, dx, porchH + 0.66, halfD + 0.12, false);
+  });
+  // Brass door handles
+  [-0.1, 0.1].forEach((hx) => {
+    const handle = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), brassBellMat);
+    handle.position.set(hx, porchH + 1.12, halfD + 0.155);
+    group.add(handle);
+  });
+
+  // Warm porch lanterns flanking the entrance
+  addLantern(group, -1.22, porchH + 2.02, halfD + 0.3, shared.lanternGlowMat, shared.ironMat, shared.lanternLights, true);
+  addLantern(group, 1.22, porchH + 2.02, halfD + 0.3, shared.lanternGlowMat, shared.ironMat, shared.lanternLights, false);
+
+  // --- Tall Arched Frontier Windows (3 per side + 1 rear rose/arch window) ---
+  function addChurchArchWindow(wx, wy, wz, rotYWin, winW = 0.92, winH = 1.95) {
+    const wg = new THREE.Group();
+    wg.position.set(wx, wy, wz);
+    wg.rotation.y = rotYWin;
+
+    const glassMat = shared.windowWarmMat.clone();
+    shared.registerWarmWindow(glassMat, false);
+
+    // Outer dark timber frame
+    addBox(wg, winW + 0.22, winH + 0.14, 0.12, whiteTrimMat, 0, 0, 0, false);
+    // Sill
+    addBox(wg, winW + 0.32, 0.1, 0.18, darkTrimMat, 0, -winH * 0.5 - 0.05, 0.04, false);
+    // Glowing pane
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), glassMat);
+    pane.position.z = 0.068;
+    wg.add(pane);
+    // Rounded arch top frame & glowing semicircle pane
+    const archGlass = new THREE.Mesh(new THREE.CircleGeometry(winW * 0.5, 16, 0, Math.PI), glassMat);
+    archGlass.position.set(0, winH * 0.5, 0.069);
+    wg.add(archGlass);
+    const archFrame = new THREE.Mesh(
+      new THREE.TorusGeometry(winW * 0.5 + 0.05, 0.065, 6, 16, Math.PI),
+      whiteTrimMat
+    );
+    archFrame.position.set(0, winH * 0.5, 0.055);
+    wg.add(archFrame);
+
+    // Mullion crossbars
+    addBox(wg, 0.055, winH + winW * 0.45, 0.04, darkTrimMat, 0, winW * 0.2, 0.08, false);
+    addBox(wg, winW, 0.05, 0.04, darkTrimMat, 0, 0.28, 0.08, false);
+    addBox(wg, winW, 0.05, 0.04, darkTrimMat, 0, -0.32, 0.08, false);
+
+    group.add(wg);
+  }
+
+  [-2.6, 0.0, 2.6].forEach((wz) => {
+    addChurchArchWindow(-halfW - 0.03, porchH + 2.18, wz, -Math.PI / 2, 0.9, 1.88);
+    addChurchArchWindow(halfW + 0.03, porchH + 2.18, wz, Math.PI / 2, 0.9, 1.88);
+  });
+  // Rear sanctuary arched window
+  addChurchArchWindow(0, porchH + 2.38, -halfD - 0.03, Math.PI, 1.25, 2.2);
+
+  // Small circular front gable window above porch roof
+  const roseGlass = shared.windowWarmMat.clone();
+  shared.registerWarmWindow(roseGlass, false);
+  const roseDisc = new THREE.Mesh(new THREE.CircleGeometry(0.46, 20), roseGlass);
+  roseDisc.position.set(0, porchH + wallH + 0.92, halfD + 0.03);
+  group.add(roseDisc);
+  const roseRim = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.075, 8, 22), whiteTrimMat);
+  roseRim.position.set(0, porchH + wallH + 0.92, halfD + 0.05);
+  group.add(roseRim);
+  addBox(group, 0.06, 0.92, 0.04, darkTrimMat, 0, porchH + wallH + 0.92, halfD + 0.07, false);
+  addBox(group, 0.92, 0.06, 0.04, darkTrimMat, 0, porchH + wallH + 0.92, halfD + 0.07, false);
+
+  // --- Classic Square Steeple / Open Belfry Tower ---
+  const towerSize = 2.1;
+  const towerZ = halfD - towerSize * 0.5 - 0.15;
+  const towerBaseY = porchH + wallH + 0.85;
+  const towerBoxH = 2.65;
+
+  // Lower enclosed steeple base
+  addBox(group, towerSize, towerBoxH, towerSize, whiteWallMat, 0, towerBaseY + towerBoxH * 0.5, towerZ, true);
+  // Corner trim on steeple base
+  const tHalf = towerSize * 0.5;
+  [[-tHalf, -tHalf], [tHalf, -tHalf], [-tHalf, tHalf], [tHalf, tHalf]].forEach(([tx, tz]) => {
+    addBox(group, 0.14, towerBoxH + 0.05, 0.14, whiteTrimMat, tx, towerBaseY + towerBoxH * 0.5, towerZ + tz, false);
+  });
+  // Decorative cornice collar beneath open belfry
+  const belfryFloorY = towerBaseY + towerBoxH;
+  addBox(group, towerSize + 0.34, 0.18, towerSize + 0.34, darkTrimMat, 0, belfryFloorY + 0.04, towerZ, true);
+
+  // Open 4-post belfry
+  const belfryH = 1.65;
+  const bpOffset = tHalf - 0.16;
+  [[-bpOffset, -bpOffset], [bpOffset, -bpOffset], [-bpOffset, bpOffset], [bpOffset, bpOffset]].forEach(([bx, bz]) => {
+    addBox(group, 0.16, belfryH, 0.16, whiteTrimMat, bx, belfryFloorY + 0.12 + belfryH * 0.5, towerZ + bz, true);
+  });
+  // Low belfry railings
+  [
+    [0, bpOffset, towerSize - 0.36, 0.08],
+    [0, -bpOffset, towerSize - 0.36, 0.08],
+    [bpOffset, 0, 0.08, towerSize - 0.36],
+    [-bpOffset, 0, 0.08, towerSize - 0.36],
+  ].forEach(([rx, rz, rw, rd]) => {
+    addBox(group, rw, 0.12, rd, whiteTrimMat, rx, belfryFloorY + 0.48, towerZ + rz, false);
+  });
+
+  // Hanging bronze church bell inside open belfry (sways gently in update loop)
+  const bellPivot = new THREE.Group();
+  bellPivot.position.set(0, belfryFloorY + belfryH - 0.1, towerZ);
+  addBox(bellPivot, 0.9, 0.1, 0.1, darkTrimMat, 0, 0.04, 0, false);
+  const bellGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.14, -0.04),
+      new THREE.Vector2(0.19, -0.22),
+      new THREE.Vector2(0.25, -0.44),
+      new THREE.Vector2(0.36, -0.6),
+      new THREE.Vector2(0.38, -0.64),
+      new THREE.Vector2(0.33, -0.64),
+    ],
+    18
+  );
+  const bellMesh = new THREE.Mesh(bellGeo, brassBellMat);
+  bellMesh.castShadow = true;
+  bellPivot.add(bellMesh);
+  const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), shared.ironMat);
+  clapper.position.y = -0.66;
+  bellPivot.add(clapper);
+  group.add(bellPivot);
+
+  // Belfry cornice & tapered shingle pyramidal spire
+  const spireBaseY = belfryFloorY + 0.12 + belfryH;
+  addBox(group, towerSize + 0.38, 0.18, towerSize + 0.38, darkTrimMat, 0, spireBaseY + 0.06, towerZ, true);
+
+  const spireH = 3.45;
+  const spireGeo = new THREE.ConeGeometry(towerSize * 0.84, spireH, 4);
+  spireGeo.rotateY(Math.PI / 4);
+  const spire = new THREE.Mesh(spireGeo, roofMat);
+  spire.position.set(0, spireBaseY + 0.14 + spireH * 0.5, towerZ);
+  spire.castShadow = true;
+  spire.receiveShadow = true;
+  group.add(spire);
+
+  // Classic white wooden cross atop the spire
+  const crossBaseY = spireBaseY + 0.14 + spireH;
+  addBox(group, 0.11, 1.55, 0.11, crossWoodMat, 0, crossBaseY + 0.62, towerZ, true);
+  addBox(group, 0.92, 0.11, 0.11, crossWoodMat, 0, crossBaseY + 0.98, towerZ, true);
+
+  // --- Small Humble Frontier Graveyard Markers (east side of church) ---
+  const graveGroup = new THREE.Group();
+  const extraColliders = [];
+  const graves = [
+    [halfW + 1.45, -1.6, 0.05, 0.12],
+    [halfW + 2.45, -2.5, -0.06, -0.18],
+    [halfW + 1.65, -3.5, 0.04, 0.2],
+  ];
+  graves.forEach(([gx, gz, tiltZ, yaw]) => {
+    const gm = new THREE.Group();
+    gm.position.set(gx, 0, gz);
+    gm.rotation.set(0, yaw, tiltZ);
+    addBox(gm, 0.11, 1.05, 0.07, shared.railMat, 0, 0.52, 0, true);
+    addBox(gm, 0.52, 0.09, 0.07, shared.railMat, 0, 0.78, 0, true);
+    graveGroup.add(gm);
+  });
+  group.add(graveGroup);
+
+  // World-space collider & porch walkable deck
+  const cos = Math.abs(Math.cos(rotY));
+  const sin = Math.abs(Math.sin(rotY));
+  const extX = (width * cos + depth * sin) / 2;
+  const extZ = (width * sin + depth * cos) / 2;
+  const collider = {
+    minX: x - extX,
+    maxX: x + extX,
+    minZ: z - extZ,
+    maxZ: z + extZ,
+    maxY: porchH + wallH + roofPeakH + 4.0,
+  };
+
+  const porchCenterLocalZ = halfD + porchDepth * 0.5;
+  const pWorldX = x + Math.sin(rotY) * porchCenterLocalZ;
+  const pWorldZ = z + Math.cos(rotY) * porchCenterLocalZ;
+  const pExtX = ((width + 0.2) * cos + porchDepth * sin) / 2;
+  const pExtZ = ((width + 0.2) * sin + porchDepth * cos) / 2;
+  const walkable = {
+    minX: pWorldX - pExtX,
+    maxX: pWorldX + pExtX,
+    minZ: pWorldZ - pExtZ,
+    maxZ: pWorldZ + pExtZ,
+    y: porchH,
+  };
+
+  const frontWorldX = x + Math.sin(rotY) * (halfD + porchDepth + 1.8);
+  const frontWorldZ = z + Math.cos(rotY) * (halfD + porchDepth + 1.8);
+
+  return {
+    group,
+    collider,
+    extraColliders,
+    walkable,
+    bellPivot,
+    location: {
+      name: 'Kostolík sv. Lukáša',
+      subtitle: 'Drevený kostol',
+      x: frontWorldX,
+      z: frontWorldZ,
+      radius: 9.5,
+    },
+  };
+}
+
 export function createWesternTown() {
   const group = new THREE.Group();
   const colliders = [];
@@ -1166,6 +1549,24 @@ export function createWesternTown() {
       batwingRefs.push({ doors: built.batwingDoors, worldPos: built.doorWorld });
     }
   });
+
+  // Small iconic whitewashed Western wooden church near the north-east edge beside the corral
+  const church = createWesternChurch(
+    {
+      x: 15.6,
+      z: -40.8,
+      rotY: 0,
+      width: 6.2,
+      depth: 9.0,
+      wallH: 4.6,
+      porchDepth: 2.0,
+    },
+    shared
+  );
+  group.add(church.group);
+  colliders.push(church.collider);
+  walkables.push(church.walkable);
+  locations.push(church.location);
 
   // --- 4. Street Props & Open-World Desert Storytelling ---
   // Street lantern posts along the main dusty road
@@ -2102,6 +2503,11 @@ export function createWesternTown() {
       tw.mesh.position.y = 0.45 + Math.abs(Math.sin(tw.hopPhase)) * 0.22;
       if (tw.mesh.position.x > 46) tw.mesh.position.x = -46;
       if (tw.mesh.position.x < -46) tw.mesh.position.x = 46;
+    }
+
+    // Gently sway the wooden church's bronze bell in the desert breeze
+    if (church.bellPivot) {
+      church.bellPivot.rotation.z = Math.sin(elapsed * 1.15) * 0.08 + Math.sin(elapsed * 0.42) * 0.04;
     }
 
     // Step real-time Verlet cloth simulation across the whole world
