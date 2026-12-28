@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=4';
-import { createWesternTown } from './town.js?v=4';
+import { createOldShatterhandCharacter } from './character.js?v=5';
+import { createWesternTown } from './town.js?v=5';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -130,7 +130,7 @@ let isDragging = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
 let camYaw = 0; // 0 looks toward -Z from behind player
-let camPitch = 0.24;
+let camPitch = 0.2;
 const camDistances = [5.6, 8.2, 4.0];
 let camDistIndex = 0;
 let camDist = camDistances[camDistIndex];
@@ -150,9 +150,10 @@ window.addEventListener('keyup', (e) => {
 });
 
 function handleLookDelta(dx, dy) {
-  const sensitivity = 0.0042;
+  const sensitivity = 0.0036;
   camYaw -= dx * sensitivity;
-  camPitch = THREE.MathUtils.clamp(camPitch + dy * sensitivity, 0.06, 1.05);
+  // Allow looking smoothly upward (-0.55 rad) at rooftops & sky, and downward (1.15 rad)
+  camPitch = THREE.MathUtils.clamp(camPitch + dy * sensitivity, -0.55, 1.15);
 }
 
 canvas.addEventListener('mousedown', (e) => {
@@ -162,17 +163,61 @@ canvas.addEventListener('mousedown', (e) => {
   lastMouseY = e.clientY;
 });
 
+canvas.addEventListener('click', () => {
+  if (isPlaying && !document.pointerLockElement && canvas.requestPointerLock) {
+    try {
+      const maybePromise = canvas.requestPointerLock();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          // Drag-look continues working seamlessly if pointer lock is blocked
+        });
+      }
+    } catch {
+      // Drag-look continues working seamlessly if pointer lock is blocked
+    }
+  }
+});
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
 window.addEventListener('mouseup', () => {
   isDragging = false;
 });
 
 window.addEventListener('mousemove', (e) => {
   if (!isPlaying) return;
-  if (isDragging) {
+  if (document.pointerLockElement === canvas) {
+    handleLookDelta(e.movementX, e.movementY);
+  } else if (isDragging) {
     handleLookDelta(e.clientX - lastMouseX, e.clientY - lastMouseY);
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
   }
+});
+
+// Touch-drag look support for trackpads/touchscreens
+canvas.addEventListener(
+  'touchstart',
+  (e) => {
+    if (!isPlaying || e.touches.length !== 1) return;
+    isDragging = true;
+    lastMouseX = e.touches[0].clientX;
+    lastMouseY = e.touches[0].clientY;
+  },
+  { passive: true }
+);
+canvas.addEventListener(
+  'touchmove',
+  (e) => {
+    if (!isPlaying || !isDragging || e.touches.length !== 1) return;
+    handleLookDelta(e.touches[0].clientX - lastMouseX, e.touches[0].clientY - lastMouseY);
+    lastMouseX = e.touches[0].clientX;
+    lastMouseY = e.touches[0].clientY;
+  },
+  { passive: true }
+);
+canvas.addEventListener('touchend', () => {
+  isDragging = false;
 });
 
 canvas.addEventListener(
@@ -249,10 +294,12 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
-  // Allow keyboard camera turning with Q/E
+  // Allow smooth keyboard camera turning (Q/E left/right, R/F up/down)
   if (isPlaying) {
-    if (keys['KeyQ']) camYaw += 2.1 * dt;
-    if (keys['KeyE']) camYaw -= 2.1 * dt;
+    if (keys['KeyQ']) camYaw += 2.2 * dt;
+    if (keys['KeyE']) camYaw -= 2.2 * dt;
+    if (keys['KeyR']) camPitch = THREE.MathUtils.clamp(camPitch - 1.4 * dt, -0.55, 1.15);
+    if (keys['KeyF']) camPitch = THREE.MathUtils.clamp(camPitch + 1.4 * dt, -0.55, 1.15);
   }
 
   // Smooth zoom distance target
@@ -376,15 +423,21 @@ function animate() {
     const verticalOffset = Math.sin(camPitch) * camDist;
     desiredCamPos = new THREE.Vector3(
       playerPos.x + Math.sin(camYaw) * horizontalDist,
-      playerPos.y + 1.9 + verticalOffset,
+      playerPos.y + 1.85 + verticalOffset,
       playerPos.z + Math.cos(camYaw) * horizontalDist
     );
-    // Keep camera above desert sand
+    // Keep camera above desert sand while letting player look up at rooftops/sky
     const camGround = town.getTerrainHeight(desiredCamPos.x, desiredCamPos.z);
-    if (desiredCamPos.y < camGround + 0.85) {
-      desiredCamPos.y = camGround + 0.85;
+    if (desiredCamPos.y < camGround + 0.45) {
+      desiredCamPos.y = camGround + 0.45;
     }
-    desiredLookAt = new THREE.Vector3(playerPos.x, playerPos.y + 1.65, playerPos.z);
+    const lookUpBoost = Math.max(0, -camPitch) * 7.5;
+    const lookForward = Math.max(0, -camPitch) * 4.0;
+    desiredLookAt = new THREE.Vector3(
+      playerPos.x - Math.sin(camYaw) * lookForward,
+      playerPos.y + 1.65 + lookUpBoost,
+      playerPos.z - Math.cos(camYaw) * lookForward
+    );
   }
 
   smoothCamPos.lerp(desiredCamPos, Math.min(1, dt * 8.5));
