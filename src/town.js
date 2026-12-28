@@ -1,0 +1,1138 @@
+import * as THREE from 'three';
+import {
+  createSandGravelTextures,
+  createRoadGravelTexture,
+  createWoodPlankTexture,
+  createStoneTexture,
+  createRoofTexture,
+  createSignTexture,
+  createStripedAwningTexture,
+} from './textures.js';
+
+function addBox(parent, w, h, d, mat, x, y, z, shadow = true) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = shadow;
+  mesh.receiveShadow = shadow;
+  parent.add(mesh);
+  return mesh;
+}
+
+function buildWindow(parent, w, h, x, y, z, trimMat, glassMat, shutterMat = null, barred = false) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+
+  // Outer frame
+  addBox(g, w + 0.16, h + 0.16, 0.1, trimMat, 0, 0, 0, false);
+  // Sill
+  addBox(g, w + 0.28, 0.1, 0.18, trimMat, 0, -h / 2 - 0.08, 0.05, false);
+  // Glass pane
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
+  glass.position.z = 0.055;
+  g.add(glass);
+
+  // Mullions (cross)
+  addBox(g, 0.06, h, 0.03, trimMat, 0, 0, 0.065, false);
+  addBox(g, w, 0.06, 0.03, trimMat, 0, 0, 0.065, false);
+
+  if (shutterMat) {
+    addBox(g, w * 0.42, h + 0.04, 0.05, shutterMat, -(w / 2 + w * 0.24), 0, 0.04, false);
+    addBox(g, w * 0.42, h + 0.04, 0.05, shutterMat, w / 2 + w * 0.24, 0, 0.04, false);
+  }
+
+  if (barred) {
+    const barMat = new THREE.MeshStandardMaterial({ color: 0x262423, roughness: 0.55, metalness: 0.7 });
+    for (let i = -2; i <= 2; i++) {
+      addBox(g, 0.04, h, 0.04, barMat, i * (w * 0.18), 0, 0.08, false);
+    }
+  }
+
+  parent.add(g);
+}
+
+function addBalconyRailing(parent, width, depth, y, zFront, mat) {
+  const railH = 0.92;
+  // Top & bottom rails
+  addBox(parent, width, 0.08, 0.09, mat, 0, y + railH, zFront, true);
+  addBox(parent, width, 0.07, 0.08, mat, 0, y + 0.18, zFront, false);
+
+  // Side rails
+  const sideZ = zFront - depth / 2;
+  addBox(parent, 0.09, 0.08, depth, mat, -width / 2, y + railH, sideZ, false);
+  addBox(parent, 0.09, 0.08, depth, mat, width / 2, y + railH, sideZ, false);
+
+  // Front balusters
+  const count = Math.max(4, Math.floor(width / 0.55));
+  for (let i = 0; i <= count; i++) {
+    const px = -width / 2 + (i / count) * width;
+    const thick = i === 0 || i === count ? 0.11 : 0.06;
+    addBox(parent, thick, railH, thick, mat, px, y + railH / 2, zFront, false);
+  }
+
+  // Side balusters
+  const sideCount = Math.max(2, Math.floor(depth / 0.6));
+  for (let i = 1; i < sideCount; i++) {
+    const pz = zFront - (i / sideCount) * depth;
+    addBox(parent, 0.06, railH, 0.06, mat, -width / 2, y + railH / 2, pz, false);
+    addBox(parent, 0.06, railH, 0.06, mat, width / 2, y + railH / 2, pz, false);
+  }
+}
+
+function addBarrel(parent, x, y, z, woodMat, hoopMat) {
+  const group = new THREE.Group();
+  group.position.set(x, y + 0.45, z);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.9, 12), woodMat);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+  [-0.28, 0.28].forEach((hy) => {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.268, 0.018, 6, 14), hoopMat);
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.y = hy;
+    group.add(hoop);
+  });
+  parent.add(group);
+}
+
+function addCrate(parent, x, y, z, s, mat, rotY = 0) {
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(s, s * 0.85, s), mat);
+  crate.position.set(x, y + s * 0.425, z);
+  crate.rotation.y = rotY;
+  crate.castShadow = true;
+  crate.receiveShadow = true;
+  parent.add(crate);
+}
+
+function addHitchingRail(parent, x, z, width, mat, rotY = 0) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  addBox(g, 0.14, 1.15, 0.14, mat, -width / 2, 0.575, 0, true);
+  addBox(g, 0.14, 1.15, 0.14, mat, width / 2, 0.575, 0, true);
+  addBox(g, width + 0.3, 0.1, 0.1, mat, 0, 1.0, 0, true);
+  parent.add(g);
+}
+
+function addLantern(parent, x, y, z, glowMat, darkMat, lanternLights, withLight = false) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  addBox(g, 0.22, 0.05, 0.22, darkMat, 0, 0.18, 0, false);
+  addBox(g, 0.18, 0.05, 0.18, darkMat, 0, -0.18, 0, false);
+  const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.14), glowMat);
+  g.add(bulb);
+  if (withLight) {
+    const light = new THREE.PointLight(0xffb457, 6.5, 11, 1.8);
+    light.position.set(0, -0.05, 0.15);
+    g.add(light);
+    lanternLights.push({ light, baseIntensity: 6.5, phase: Math.random() * Math.PI * 2 });
+  }
+  parent.add(g);
+}
+
+function addLanternPost(parent, x, z, woodMat, darkMat, glowMat, lanternLights) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  addBox(g, 0.16, 3.6, 0.16, woodMat, 0, 1.8, 0, true);
+  addBox(g, 0.65, 0.1, 0.1, darkMat, 0.32, 3.35, 0, false);
+  addLantern(g, 0.62, 3.08, 0, glowMat, darkMat, lanternLights, true);
+  parent.add(g);
+}
+
+function addCactus(parent, x, z, scale = 1, mat) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.scale.setScalar(scale);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.29, 3.6, 9), mat);
+  trunk.position.y = 1.8;
+  trunk.castShadow = true;
+  g.add(trunk);
+  const topCap = new THREE.Mesh(new THREE.SphereGeometry(0.24, 9, 8), mat);
+  topCap.position.y = 3.6;
+  g.add(topCap);
+
+  // Left arm
+  const arm1 = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 1.2, 8), mat);
+  arm1.position.set(-0.52, 2.05, 0);
+  arm1.rotation.z = Math.PI / 2;
+  arm1.castShadow = true;
+  g.add(arm1);
+  const arm1Up = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 1.3, 8), mat);
+  arm1Up.position.set(-0.98, 2.65, 0);
+  arm1Up.castShadow = true;
+  g.add(arm1Up);
+  const cap1 = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), mat);
+  cap1.position.set(-0.98, 3.3, 0);
+  g.add(cap1);
+
+  // Right arm
+  const arm2 = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.95, 8), mat);
+  arm2.position.set(0.45, 1.55, 0);
+  arm2.rotation.z = Math.PI / 2;
+  arm2.castShadow = true;
+  g.add(arm2);
+  const arm2Up = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 1.05, 8), mat);
+  arm2Up.position.set(0.86, 2.05, 0);
+  arm2Up.castShadow = true;
+  g.add(arm2Up);
+  const cap2 = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), mat);
+  cap2.position.set(0.86, 2.57, 0);
+  g.add(cap2);
+
+  parent.add(g);
+}
+
+function addPrairieWagon(parent, x, z, rotY, woodMat, canvasMat, wheelMat) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+
+  // Wagon bed
+  addBox(g, 2.1, 0.65, 4.4, woodMat, 0, 1.15, 0, true);
+  // Canvas arched cover
+  const cover = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.12, 1.12, 4.3, 14, 1, false, 0, Math.PI),
+    canvasMat
+  );
+  cover.rotation.z = Math.PI / 2;
+  cover.rotation.y = Math.PI / 2;
+  cover.position.y = 1.48;
+  cover.castShadow = true;
+  cover.receiveShadow = true;
+  g.add(cover);
+
+  // 4 wooden spoked wheels
+  const wheelPositions = [
+    [-1.18, 0.62, 1.35],
+    [1.18, 0.62, 1.35],
+    [-1.18, 0.72, -1.35],
+    [1.18, 0.72, -1.35],
+  ];
+  wheelPositions.forEach(([wx, wy, wz]) => {
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(wy, 0.06, 7, 16), wheelMat);
+    wheel.position.set(wx, wy, wz);
+    wheel.rotation.y = Math.PI / 2;
+    wheel.castShadow = true;
+    g.add(wheel);
+    for (let s = 0; s < 4; s++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.05, wy * 2, 0.05), wheelMat);
+      spoke.position.set(wx, wy, wz);
+      spoke.rotation.x = (s * Math.PI) / 4;
+      g.add(spoke);
+    }
+  });
+
+  // Tongue pole
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 2.2), woodMat);
+  pole.position.set(0, 0.75, 3.0);
+  pole.rotation.x = 0.08;
+  g.add(pole);
+
+  parent.add(g);
+}
+
+function addDesertRock(parent, x, z, sx, sy, sz, mat) {
+  const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), mat);
+  rock.scale.set(sx, sy, sz);
+  rock.position.set(x, sy * 0.45, z);
+  rock.rotation.set(Math.random() * 0.4, Math.random() * Math.PI, Math.random() * 0.4);
+  rock.castShadow = true;
+  rock.receiveShadow = true;
+  parent.add(rock);
+}
+
+function createWesternBuilding(config, shared) {
+  const {
+    name,
+    subtitle,
+    x,
+    z,
+    rotY = 0,
+    width = 9.5,
+    depth = 7.5,
+    floors = 3,
+    floorHeight = 3.25,
+    wallHex = '#8f6b49',
+    trimHex = '#4a311f',
+    shutterHex = '#465448',
+    roofHex = '#4c3525',
+    porchDepth = 2.6,
+    falseFrontStyle = 'flat', // 'flat', 'stepped', 'gable', 'cornice', 'saloon'
+    hasSecondBalcony = true,
+    hasSideStairs = false,
+    hasAwning = false,
+    awningColors = ['#8c3728', '#e8d7b6'],
+    hasHoist = false,
+    hasChimney = true,
+    isStone = false,
+    isSaloon = false,
+    barredGround = false,
+    signTitle = '',
+    signSub = '',
+    seed = 1,
+  } = config;
+
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  group.rotation.y = rotY;
+
+  const totalH = floors * floorHeight;
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: isStone
+      ? createStoneTexture(wallHex, seed)
+      : createWoodPlankTexture(wallHex, seed, false, Math.max(1, width / 5), Math.max(1, totalH / 4.5)),
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const sideWallMat = new THREE.MeshStandardMaterial({
+    map: isStone
+      ? createStoneTexture(wallHex, seed + 5)
+      : createWoodPlankTexture(wallHex, seed + 5, false, Math.max(1, depth / 5), Math.max(1, totalH / 4.5)),
+    roughness: 0.92,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    map: createWoodPlankTexture(trimHex, seed + 11, true, 1, 1),
+    roughness: 0.85,
+  });
+  const shutterMat = new THREE.MeshStandardMaterial({
+    color: shutterHex,
+    roughness: 0.88,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    map: createRoofTexture(roofHex, seed + 19),
+    roughness: 0.86,
+  });
+
+  // Main building volume (local +Z is the street-facing front!)
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(width, totalH, depth),
+    [sideWallMat, sideWallMat, roofMat, roofMat, wallMat, sideWallMat]
+  );
+  body.position.set(0, totalH / 2 + 0.2, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  // Subtle stone/timber foundation skirt
+  addBox(group, width + 0.2, 0.38, depth + 0.2, shared.foundationMat, 0, 0.19, 0, true);
+
+  // Corner vertical trim boards
+  const halfW = width / 2;
+  const halfD = depth / 2;
+  [
+    [-halfW, halfD],
+    [halfW, halfD],
+    [-halfW, -halfD],
+    [halfW, -halfD],
+  ].forEach(([cx, cz]) => {
+    addBox(group, 0.24, totalH + 0.2, 0.24, trimMat, cx, totalH / 2 + 0.2, cz, true);
+  });
+
+  // Horizontal floor divider cornices
+  for (let f = 1; f < floors; f++) {
+    const fy = f * floorHeight + 0.2;
+    addBox(group, width + 0.28, 0.16, depth + 0.22, trimMat, 0, fy, 0, false);
+  }
+
+  // Front facade roofline / false front variation
+  const topY = totalH + 0.2;
+  if (falseFrontStyle === 'stepped') {
+    addBox(group, width + 0.2, 1.3, 0.38, wallMat, 0, topY + 0.65, halfD - 0.12, true);
+    addBox(group, width * 0.62, 1.0, 0.4, wallMat, 0, topY + 1.65, halfD - 0.12, true);
+    addBox(group, width + 0.45, 0.24, 0.65, trimMat, 0, topY + 1.3, halfD - 0.05, true);
+    addBox(group, width * 0.66, 0.24, 0.65, trimMat, 0, topY + 2.15, halfD - 0.05, true);
+  } else if (falseFrontStyle === 'gable') {
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-halfW - 0.1, 0);
+    gableShape.lineTo(0, 2.3);
+    gableShape.lineTo(halfW + 0.1, 0);
+    gableShape.closePath();
+    const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth, bevelEnabled: false });
+    const gableMesh = new THREE.Mesh(gableGeo, wallMat);
+    gableMesh.position.set(0, topY, -halfD);
+    gableMesh.castShadow = true;
+    gableMesh.receiveShadow = true;
+    group.add(gableMesh);
+
+    // Pitched roof slopes
+    const slopeLen = Math.hypot(halfW + 0.55, 2.35);
+    const slopeAngle = Math.atan2(2.35, halfW + 0.55);
+    const leftSlope = addBox(group, slopeLen, 0.22, depth + 0.8, roofMat, -(halfW + 0.55) / 2, topY + 1.22, 0, true);
+    leftSlope.rotation.z = slopeAngle;
+    const rightSlope = addBox(group, slopeLen, 0.22, depth + 0.8, roofMat, (halfW + 0.55) / 2, topY + 1.22, 0, true);
+    rightSlope.rotation.z = -slopeAngle;
+  } else if (falseFrontStyle === 'cornice') {
+    addBox(group, width + 0.35, 1.15, 0.4, wallMat, 0, topY + 0.55, halfD - 0.14, true);
+    addBox(group, width + 0.75, 0.34, 0.85, trimMat, 0, topY + 1.18, halfD, true);
+    const tri = new THREE.Shape();
+    tri.moveTo(-width * 0.36, 0);
+    tri.lineTo(0, 1.25);
+    tri.lineTo(width * 0.36, 0);
+    tri.closePath();
+    const pediment = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(tri, { depth: 0.46, bevelEnabled: false }),
+      trimMat
+    );
+    pediment.position.set(0, topY + 1.32, halfD - 0.28);
+    pediment.castShadow = true;
+    group.add(pediment);
+  } else if (falseFrontStyle === 'saloon') {
+    // Grand iconic saloon crown
+    addBox(group, width + 0.4, 1.9, 0.45, wallMat, 0, topY + 0.95, halfD - 0.14, true);
+    addBox(group, width * 0.76, 1.2, 0.48, trimMat, 0, topY + 2.15, halfD - 0.14, true);
+    const arch = new THREE.Mesh(new THREE.CylinderGeometry(width * 0.24, width * 0.24, 0.48, 16, 1, false, 0, Math.PI), trimMat);
+    arch.rotation.z = Math.PI / 2;
+    arch.rotation.y = Math.PI / 2;
+    arch.position.set(0, topY + 2.55, halfD + 0.1);
+    group.add(arch);
+    addBox(group, width + 0.8, 0.28, 0.8, trimMat, 0, topY + 1.88, halfD, true);
+  } else {
+    // Classic flat parapet false front
+    addBox(group, width + 0.25, 1.45, 0.38, wallMat, 0, topY + 0.72, halfD - 0.12, true);
+    addBox(group, width + 0.55, 0.28, 0.72, trimMat, 0, topY + 1.5, halfD - 0.04, true);
+  }
+
+  // Slight rear sloped roof behind false front (when not gable)
+  if (falseFrontStyle !== 'gable') {
+    const backRoof = addBox(group, width + 0.4, 0.25, depth + 0.4, roofMat, 0, topY + 0.28, -0.05, true);
+    backRoof.rotation.x = 0.06;
+  }
+
+  // Chimney on some buildings
+  if (hasChimney) {
+    const chimX = seed % 2 === 0 ? halfW - 1.1 : -halfW + 1.1;
+    addBox(group, 0.85, 2.3, 0.85, shared.chimneyMat, chimX, topY + 1.1, -halfD + 1.2, true);
+    addBox(group, 1.05, 0.18, 1.05, trimMat, chimX, topY + 2.28, -halfD + 1.2, false);
+  }
+
+  // Raised wooden porch / boardwalk deck in front
+  const porchH = 0.34;
+  const porchDeck = addBox(
+    group,
+    width + 0.6,
+    porchH,
+    porchDepth,
+    shared.porchDeckMat,
+    0,
+    porchH / 2,
+    halfD + porchDepth / 2,
+    true
+  );
+  porchDeck.receiveShadow = true;
+
+  // Front steps from sand/street onto boardwalk
+  addBox(group, 3.2, porchH * 0.5, 0.48, shared.porchDeckMat, 0, porchH * 0.25, halfD + porchDepth + 0.24, true);
+
+  // Porch posts & covered roof overhang
+  const porchRoofY = floorHeight + 0.3;
+  const postCount = width > 10.5 ? 5 : 4;
+  for (let i = 0; i < postCount; i++) {
+    const px = -halfW + 0.18 + (i / (postCount - 1)) * (width - 0.36);
+    addBox(group, 0.22, porchRoofY - porchH, 0.22, trimMat, px, porchH + (porchRoofY - porchH) / 2, halfD + porchDepth - 0.22, true);
+  }
+
+  // Porch roof (solid timber roof or striped awning)
+  if (hasAwning) {
+    const awningMat = new THREE.MeshStandardMaterial({
+      map: createStripedAwningTexture(awningColors[0], awningColors[1]),
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+    });
+    const awning = addBox(group, width + 0.4, 0.1, porchDepth + 0.5, awningMat, 0, porchRoofY + 0.15, halfD + porchDepth / 2 + 0.1, true);
+    awning.rotation.x = 0.26;
+  } else {
+    const pRoof = addBox(group, width + 0.55, 0.2, porchDepth + 0.45, roofMat, 0, porchRoofY + 0.08, halfD + porchDepth / 2 + 0.08, true);
+    pRoof.rotation.x = 0.08;
+  }
+
+  // Second-floor balcony railing (classic multi-story Western look!)
+  if (hasSecondBalcony && !hasAwning) {
+    addBalconyRailing(group, width + 0.1, porchDepth - 0.2, porchRoofY + 0.15, halfD + porchDepth - 0.22, trimMat);
+  }
+
+  // Ground-floor door
+  let batwingDoors = null;
+  if (isSaloon) {
+    // Dark recessed doorway interior glow
+    addBox(group, 2.3, 2.65, 0.18, trimMat, 0, porchH + 1.32, halfD + 0.02, false);
+    const doorGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.9, 2.45),
+      new THREE.MeshBasicMaterial({ color: 0x3b210e })
+    );
+    doorGlow.position.set(0, porchH + 1.25, halfD + 0.03);
+    group.add(doorGlow);
+
+    // Warm interior light bar seen through top of saloon batwing doors
+    const warmBackdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 0.95),
+      shared.windowWarmMat
+    );
+    warmBackdrop.position.set(0, porchH + 1.95, halfD + 0.035);
+    group.add(warmBackdrop);
+
+    // Iconic swinging batwing doors!
+    const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x6e3c1f, roughness: 0.78 });
+    const leftPivot = new THREE.Group();
+    leftPivot.position.set(-0.92, porchH + 1.02, halfD + 0.14);
+    const leftLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.35, 0.07), doorWoodMat);
+    leftLeaf.position.x = 0.43;
+    leftLeaf.castShadow = true;
+    leftPivot.add(leftLeaf);
+
+    const rightPivot = new THREE.Group();
+    rightPivot.position.set(0.92, porchH + 1.02, halfD + 0.14);
+    const rightLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.35, 0.07), doorWoodMat);
+    rightLeaf.position.x = -0.43;
+    rightLeaf.castShadow = true;
+    rightPivot.add(rightLeaf);
+
+    group.add(leftPivot, rightPivot);
+    batwingDoors = { leftPivot, rightPivot, swing: 0, vel: 0 };
+  } else {
+    // Solid paneled wooden entrance door
+    addBox(group, 1.5, 2.45, 0.14, trimMat, 0, porchH + 1.22, halfD + 0.02, false);
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x452815, roughness: 0.85 });
+    addBox(group, 1.22, 2.26, 0.16, doorMat, 0, porchH + 1.15, halfD + 0.04, false);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), shared.brassMat);
+    knob.position.set(0.42, porchH + 1.05, halfD + 0.15);
+    group.add(knob);
+  }
+
+  // Front windows across all 3 floors
+  const cols = width >= 11 ? 4 : 3;
+  for (let f = 0; f < floors; f++) {
+    const wy = porchH + f * floorHeight + 1.62;
+    for (let c = 0; c < cols; c++) {
+      const wx = -halfW + 1.6 + (c / Math.max(1, cols - 1)) * (width - 3.2);
+      // Skip center ground-floor slot where the entrance door sits
+      if (f === 0 && Math.abs(wx) < 1.35) continue;
+
+      const isWarm = isSaloon && f === 0 ? true : (seed + f * 3 + c * 7) % 3 !== 0;
+      const glassMat = isWarm ? shared.windowWarmMat : shared.windowDarkMat;
+      const winW = isSaloon && f === 0 ? 1.55 : 1.05;
+      const winH = isSaloon && f === 0 ? 1.85 : 1.48;
+      buildWindow(
+        group,
+        winW,
+        winH,
+        wx,
+        wy,
+        halfD + 0.02,
+        trimMat,
+        glassMat,
+        isSaloon && f === 0 ? null : shutterMat,
+        barredGround && f === 0
+      );
+    }
+  }
+
+  // Side windows for open-world 360-degree depth
+  for (let f = 0; f < floors; f++) {
+    const wy = porchH + f * floorHeight + 1.62;
+    [-1, 1].forEach((side) => {
+      const sideGroup = new THREE.Group();
+      sideGroup.position.set(side * (halfW + 0.02), wy, 0);
+      sideGroup.rotation.y = side * (Math.PI / 2);
+      [-1.5, 1.5].forEach((sz, idx) => {
+        if (hasSideStairs && side === 1 && f <= 1) return;
+        const gMat = (seed + f + idx) % 2 === 0 ? shared.windowDarkMat : shared.windowWarmMat;
+        buildWindow(sideGroup, 0.95, 1.35, sz, 0, 0, trimMat, gMat, shutterMat, barredGround && f === 0);
+      });
+      group.add(sideGroup);
+    });
+  }
+
+  // Optional 3rd-floor cargo hoist beam (General Store variation)
+  if (hasHoist) {
+    addBox(group, 0.24, 0.24, 2.2, trimMat, 0, topY - 0.15, halfD + 1.0, true);
+    const rope = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 2.3, 6),
+      new THREE.MeshStandardMaterial({ color: 0xb7996e, roughness: 0.95 })
+    );
+    rope.position.set(0, topY - 1.3, halfD + 1.95);
+    group.add(rope);
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 6, 10), shared.ironMat);
+    hook.position.set(0, topY - 2.48, halfD + 1.95);
+    group.add(hook);
+  }
+
+  // Optional external wooden side staircase (Penzión / Workshop variation)
+  if (hasSideStairs) {
+    const steps = 11;
+    for (let i = 0; i < steps; i++) {
+      const sy = porchH + (i + 1) * (floorHeight / steps);
+      const sz = -halfD + 0.8 + i * 0.45;
+      addBox(group, 1.15, 0.16, 0.42, shared.porchDeckMat, halfW + 0.62, sy, sz, true);
+    }
+    // Side landing at 2nd floor
+    addBox(group, 1.25, 0.18, 2.2, shared.porchDeckMat, halfW + 0.66, porchH + floorHeight, halfD - 1.0, true);
+    // Support posts under landing
+    addBox(group, 0.16, porchH + floorHeight, 0.16, trimMat, halfW + 1.18, (porchH + floorHeight) / 2, halfD - 0.1, true);
+    addBox(group, 0.16, porchH + floorHeight, 0.16, trimMat, halfW + 1.18, (porchH + floorHeight) / 2, halfD - 1.95, true);
+    // Diagonal rail stringer
+    const railLen = Math.hypot(steps * 0.45, floorHeight);
+    const railAngle = Math.atan2(floorHeight, steps * 0.45);
+    const sRail = addBox(group, 0.09, 0.09, railLen, trimMat, halfW + 1.15, porchH + floorHeight * 0.5 + 0.85, -halfD + 0.8 + steps * 0.225, false);
+    sRail.rotation.x = -railAngle;
+  }
+
+  // Painted Western signboard
+  if (signTitle) {
+    const signTex = createSignTexture(signTitle, signSub, {
+      bg: isSaloon ? '#4d1f14' : '#332116',
+      border: isSaloon ? '#f0be67' : '#c99749',
+      textColor: '#f8e6c6',
+      subColor: '#f0be67',
+      titleFont: isSaloon ? 'bold 54px Georgia, serif' : 'bold 44px Georgia, serif',
+    });
+    const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.78 });
+    const signW = isSaloon ? width * 0.78 : width * 0.66;
+    const signH = isSaloon ? 2.1 : 1.55;
+    const signY = isSaloon ? floorHeight * 2.15 + 1.25 : porchRoofY + 1.68;
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(signW, signH, 0.16), [
+      trimMat,
+      trimMat,
+      trimMat,
+      trimMat,
+      signMat,
+      trimMat,
+    ]);
+    signBoard.position.set(0, signY, halfD + 0.18);
+    signBoard.castShadow = true;
+    group.add(signBoard);
+  }
+
+  // Warm porch lanterns flanking the doorway
+  addLantern(group, -1.65, porchH + 2.35, halfD + 0.35, shared.lanternGlowMat, shared.ironMat, shared.lanternLights, isSaloon);
+  addLantern(group, 1.65, porchH + 2.35, halfD + 0.35, shared.lanternGlowMat, shared.ironMat, shared.lanternLights, isSaloon);
+
+  // Subtle porch clutter (barrels & crates unique per building)
+  if (seed % 2 === 1) {
+    addBarrel(group, -halfW + 0.9, porchH, halfD + 0.75, shared.barrelMat, shared.ironMat);
+    addCrate(group, halfW - 1.0, porchH, halfD + 0.78, 0.78, shared.crateMat, 0.18);
+  } else {
+    addCrate(group, -halfW + 1.0, porchH, halfD + 0.8, 0.74, shared.crateMat, -0.14);
+    addBarrel(group, halfW - 0.85, porchH, halfD + 0.75, shared.barrelMat, shared.ironMat);
+    addBarrel(group, halfW - 1.52, porchH, halfD + 0.82, shared.barrelMat, shared.ironMat);
+  }
+
+  // Hitching rail out front in the dusty gravel street
+  addHitchingRail(group, isSaloon ? -2.6 : 0, halfD + porchDepth + 1.85, isSaloon ? 3.8 : 3.2, shared.railMat);
+  if (isSaloon) {
+    addHitchingRail(group, 2.8, halfD + porchDepth + 1.85, 3.6, shared.railMat);
+  }
+
+  // Compute world-space collision box for main building body
+  const cos = Math.abs(Math.cos(rotY));
+  const sin = Math.abs(Math.sin(rotY));
+  const extX = (width * cos + depth * sin) / 2;
+  const extZ = (width * sin + depth * cos) / 2;
+  const collider = {
+    minX: x - extX,
+    maxX: x + extX,
+    minZ: z - extZ,
+    maxZ: z + extZ,
+    maxY: totalH + 0.5,
+  };
+
+  // Compute world-space porch walkable platform
+  const porchCenterLocalZ = halfD + porchDepth / 2;
+  const pWorldX = x + Math.sin(rotY) * porchCenterLocalZ;
+  const pWorldZ = z + Math.cos(rotY) * porchCenterLocalZ;
+  const pExtX = ((width + 0.6) * cos + porchDepth * sin) / 2;
+  const pExtZ = ((width + 0.6) * sin + porchDepth * cos) / 2;
+  const walkable = {
+    minX: pWorldX - pExtX,
+    maxX: pWorldX + pExtX,
+    minZ: pWorldZ - pExtZ,
+    maxZ: pWorldZ + pExtZ,
+    y: porchH,
+  };
+
+  // Front doorway world position (for batwing doors & HUD banner)
+  const frontWorldX = x + Math.sin(rotY) * (halfD + porchDepth + 2.0);
+  const frontWorldZ = z + Math.cos(rotY) * (halfD + porchDepth + 2.0);
+
+  return {
+    group,
+    collider,
+    walkable,
+    batwingDoors,
+    doorWorld: new THREE.Vector3(x + Math.sin(rotY) * (halfD + 0.6), 0, z + Math.cos(rotY) * (halfD + 0.6)),
+    location: {
+      name,
+      subtitle,
+      x: frontWorldX,
+      z: frontWorldZ,
+      radius: 10.5,
+    },
+  };
+}
+
+export function createWesternTown() {
+  const group = new THREE.Group();
+  const colliders = [];
+  const walkables = [];
+  const locations = [];
+  const lanternLights = [];
+  const batwingRefs = [];
+  const tumbleweeds = [];
+
+  // Shared materials
+  const shared = {
+    foundationMat: new THREE.MeshStandardMaterial({
+      map: createStoneTexture('#8d7358', 300),
+      roughness: 0.96,
+    }),
+    chimneyMat: new THREE.MeshStandardMaterial({
+      map: createStoneTexture('#7a5341', 310),
+      roughness: 0.94,
+    }),
+    porchDeckMat: new THREE.MeshStandardMaterial({
+      map: createWoodPlankTexture('#7b5738', 400, false, 3, 2),
+      roughness: 0.92,
+    }),
+    barrelMat: new THREE.MeshStandardMaterial({
+      map: createWoodPlankTexture('#6d4528', 420, true, 1, 1),
+      roughness: 0.88,
+    }),
+    crateMat: new THREE.MeshStandardMaterial({
+      map: createWoodPlankTexture('#9a7248', 430, false, 1, 1),
+      roughness: 0.9,
+    }),
+    railMat: new THREE.MeshStandardMaterial({
+      map: createWoodPlankTexture('#5c3e26', 440, false, 1, 1),
+      roughness: 0.92,
+    }),
+    ironMat: new THREE.MeshStandardMaterial({
+      color: 0x2a2726,
+      roughness: 0.52,
+      metalness: 0.72,
+    }),
+    brassMat: new THREE.MeshStandardMaterial({
+      color: 0xd9a74a,
+      roughness: 0.35,
+      metalness: 0.85,
+    }),
+    windowDarkMat: new THREE.MeshStandardMaterial({
+      color: 0x23303a,
+      roughness: 0.25,
+      metalness: 0.35,
+    }),
+    windowWarmMat: new THREE.MeshStandardMaterial({
+      color: 0xffc66e,
+      emissive: 0xff9a2e,
+      emissiveIntensity: 0.65,
+      roughness: 0.4,
+    }),
+    lanternGlowMat: new THREE.MeshStandardMaterial({
+      color: 0xffe4a8,
+      emissive: 0xffa63d,
+      emissiveIntensity: 1.5,
+    }),
+    lanternLights,
+  };
+
+  // --- 1. Expansive Sand & Gravel Open-World Terrain ---
+  const { map: sandMap, bumpMap: sandBump } = createSandGravelTextures();
+  const terrainGeo = new THREE.PlaneGeometry(520, 520, 96, 96);
+  terrainGeo.rotateX(-Math.PI / 2);
+
+  // Keep the town center flat for clean walking/building; gentle desert dunes outside!
+  const posAttr = terrainGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vz = posAttr.getZ(i);
+    const distFromTown = Math.max(0, Math.hypot(vx, vz) - 44);
+    const blend = THREE.MathUtils.clamp(distFromTown / 48, 0, 1);
+    const h =
+      (Math.sin(vx * 0.032) * Math.cos(vz * 0.028) * 3.8 +
+        Math.sin((vx + vz) * 0.015) * 2.4 +
+        Math.cos(vx * 0.07 - vz * 0.05) * 0.9) *
+      blend;
+    posAttr.setY(i, h);
+  }
+  terrainGeo.computeVertexNormals();
+
+  const terrainMat = new THREE.MeshStandardMaterial({
+    map: sandMap,
+    bumpMap: sandBump,
+    bumpScale: 0.14,
+    roughness: 0.97,
+    metalness: 0.0,
+  });
+  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+  terrain.receiveShadow = true;
+  group.add(terrain);
+
+  // Main dusty gravel street running North-South (along Z)
+  const roadTex = createRoadGravelTexture();
+  const road = new THREE.Mesh(
+    new THREE.PlaneGeometry(17.5, 115),
+    new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.98,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  road.rotation.x = -Math.PI / 2;
+  road.position.set(0, 0.03, 0);
+  road.receiveShadow = true;
+  group.add(road);
+
+  // Cross dirt path extending out toward the open desert
+  const crossRoad = new THREE.Mesh(
+    new THREE.PlaneGeometry(12.5, 92),
+    new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.98,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  crossRoad.rotation.x = -Math.PI / 2;
+  crossRoad.rotation.z = Math.PI / 2;
+  crossRoad.position.set(0, 0.025, 10);
+  crossRoad.receiveShadow = true;
+  group.add(crossRoad);
+
+  // --- 2. Distant Red-Rock Mesas & Buttes (iconic Western horizon!) ---
+  const mesaMat = new THREE.MeshStandardMaterial({
+    color: 0xb16d47,
+    roughness: 0.96,
+  });
+  const mesaConfigs = [
+    { x: -135, z: -140, rTop: 22, rBot: 42, h: 36 },
+    { x: -62, z: -175, rTop: 34, rBot: 58, h: 48 },
+    { x: 48, z: -185, rTop: 26, rBot: 48, h: 40 },
+    { x: 145, z: -120, rTop: 28, rBot: 52, h: 44 },
+    { x: 170, z: 35, rTop: 32, rBot: 56, h: 38 },
+    { x: 120, z: 165, rTop: 24, rBot: 48, h: 32 },
+    { x: -145, z: 125, rTop: 30, rBot: 54, h: 34 },
+    { x: -165, z: -10, rTop: 22, rBot: 44, h: 30 },
+  ];
+  mesaConfigs.forEach((m, i) => {
+    const mesa = new THREE.Mesh(
+      new THREE.CylinderGeometry(m.rTop, m.rBot, m.h, 8),
+      mesaMat
+    );
+    mesa.position.set(m.x, m.h / 2 - 2, m.z);
+    mesa.rotation.y = i * 0.7;
+    mesa.receiveShadow = true;
+    group.add(mesa);
+  });
+
+  // --- 3. The Saloon + 5 Distinct 3-Story Western Houses ---
+  // West side of street faces +X (rotY = Math.PI / 2)
+  // East side of street faces -X (rotY = -Math.PI / 2)
+  const buildings = [
+    // Iconic Saloon (prominent centerpiece on West side)
+    {
+      name: 'Saloon U Strieborného Bizóna',
+      subtitle: 'Hlavná ulica · Saloon',
+      x: -14.8,
+      z: -4,
+      rotY: Math.PI / 2,
+      width: 12.2,
+      depth: 8.6,
+      floors: 3,
+      floorHeight: 3.35,
+      wallHex: '#7d4d30',
+      trimHex: '#3c2112',
+      shutterHex: '#5e2319',
+      roofHex: '#432d1f',
+      porchDepth: 3.0,
+      falseFrontStyle: 'saloon',
+      hasSecondBalcony: true,
+      isSaloon: true,
+      signTitle: 'SALOON',
+      signSub: 'U STRIEBORNÉHO BIZÓNA',
+      seed: 10,
+    },
+    // House 1: Hotel (East side, opposite Saloon)
+    {
+      name: 'Hotel Zlatá Podkova',
+      subtitle: '3-poschodový hotel',
+      x: 14.8,
+      z: -6,
+      rotY: -Math.PI / 2,
+      width: 11.4,
+      depth: 8.2,
+      floors: 3,
+      floorHeight: 3.45,
+      wallHex: '#b8945e',
+      trimHex: '#5b3c22',
+      shutterHex: '#63422b',
+      roofHex: '#543c2a',
+      porchDepth: 2.7,
+      falseFrontStyle: 'stepped',
+      hasSecondBalcony: true,
+      signTitle: 'HOTEL',
+      signSub: 'ZLATÁ PODKOVA',
+      seed: 21,
+    },
+    // House 2: General Store (West side, south of Saloon)
+    {
+      name: 'Obchod a Zásoby',
+      subtitle: 'Zmiešaný tovar',
+      x: -14.2,
+      z: 16,
+      rotY: Math.PI / 2,
+      width: 10.6,
+      depth: 7.8,
+      floors: 3,
+      floorHeight: 3.15,
+      wallHex: '#7f8368',
+      trimHex: '#463726',
+      shutterHex: '#575a45',
+      roofHex: '#4a3d2f',
+      porchDepth: 2.8,
+      falseFrontStyle: 'gable',
+      hasSecondBalcony: false,
+      hasAwning: true,
+      awningColors: ['#8c3728', '#e8d7b6'],
+      hasHoist: true,
+      signTitle: 'ZÁSOBY',
+      signSub: 'OBCHOD PRE ZÁLESÁKOV',
+      seed: 33,
+    },
+    // House 3: Sheriff & Telegraph Office (East side, south of Hotel)
+    {
+      name: 'Dom Šerifa & Telegraf',
+      subtitle: 'Úrad a pošta',
+      x: 14.4,
+      z: 14.5,
+      rotY: -Math.PI / 2,
+      width: 9.2,
+      depth: 7.6,
+      floors: 3,
+      floorHeight: 3.2,
+      wallHex: '#5e6a73',
+      trimHex: '#2f3236',
+      shutterHex: '#3e4449',
+      roofHex: '#3c3530',
+      porchDepth: 2.5,
+      falseFrontStyle: 'flat',
+      hasSecondBalcony: true,
+      barredGround: true,
+      signTitle: 'ŠERIF',
+      signSub: 'TELEGRAF · POŠTA',
+      seed: 44,
+    },
+    // House 4: Frontier Bank (West side, north of Saloon)
+    {
+      name: 'Pohraničná Banka',
+      subtitle: 'Banka a zmenáreň',
+      x: -14.0,
+      z: -22.5,
+      rotY: Math.PI / 2,
+      width: 8.6,
+      depth: 7.4,
+      floors: 3,
+      floorHeight: 3.55,
+      wallHex: '#b38d68',
+      trimHex: '#4d271c',
+      shutterHex: '#5a2e22',
+      roofHex: '#4c3227',
+      porchDepth: 2.4,
+      falseFrontStyle: 'cornice',
+      hasSecondBalcony: true,
+      isStone: true,
+      hasChimney: false,
+      signTitle: 'BANKA',
+      signSub: 'ZLATO & ZMENÁREŇ',
+      seed: 55,
+    },
+    // House 5: Penzión & Dielňa (East side, north of Hotel)
+    {
+      name: 'Penzión & Dielňa',
+      subtitle: 'Ubytovanie a kováč',
+      x: 14.6,
+      z: -24,
+      rotY: -Math.PI / 2,
+      width: 9.8,
+      depth: 7.5,
+      floors: 3,
+      floorHeight: 3.05,
+      wallHex: '#9e6244',
+      trimHex: '#492c1d',
+      shutterHex: '#553a2a',
+      roofHex: '#463022',
+      porchDepth: 2.5,
+      falseFrontStyle: 'gable',
+      hasSecondBalcony: false,
+      hasSideStairs: true,
+      signTitle: 'PENZIÓN',
+      signSub: 'DIELŇA · UBYTOVANIE',
+      seed: 66,
+    },
+  ];
+
+  buildings.forEach((cfg) => {
+    const built = createWesternBuilding(cfg, shared);
+    group.add(built.group);
+    colliders.push(built.collider);
+    walkables.push(built.walkable);
+    locations.push(built.location);
+    if (built.batwingDoors) {
+      batwingRefs.push({ doors: built.batwingDoors, worldPos: built.doorWorld });
+    }
+  });
+
+  // --- 4. Street Props & Open-World Desert Storytelling ---
+  // Street lantern posts along the main dusty road
+  const postWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b311d, roughness: 0.9 });
+  [
+    [-8.4, -13.5],
+    [8.4, -15],
+    [-8.4, 6.2],
+    [8.4, 4.5],
+    [-8.4, 24.5],
+    [8.4, 24],
+  ].forEach(([lx, lz]) => {
+    addLanternPost(group, lx, lz, postWoodMat, shared.ironMat, shared.lanternGlowMat, lanternLights);
+  });
+
+  // Covered prairie wagon parked near the town edge
+  const wagonCanvasMat = new THREE.MeshStandardMaterial({ color: 0xe6d4b3, roughness: 0.95 });
+  addPrairieWagon(group, -6.2, -33.5, 0.25, shared.porchDeckMat, wagonCanvasMat, shared.railMat);
+  colliders.push({ minX: -8.0, maxX: -4.4, minZ: -35.8, maxZ: -31.2, maxY: 2.6 });
+
+  // Water trough outside the Hotel / Saloon edge
+  const trough = new THREE.Group();
+  trough.position.set(8.6, 0, -1.0);
+  addBox(trough, 1.0, 0.65, 2.5, shared.barrelMat, 0, 0.325, 0, true);
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.76, 2.2),
+    new THREE.MeshStandardMaterial({ color: 0x4d737f, roughness: 0.15, metalness: 0.2 })
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = 0.62;
+  trough.add(water);
+  group.add(trough);
+  colliders.push({ minX: 8.1, maxX: 9.1, minZ: -2.25, maxZ: 0.25, maxY: 0.8 });
+
+  // Saguaro cacti scattered around the desert outskirts
+  const cactusMat = new THREE.MeshStandardMaterial({ color: 0x4e6c3d, roughness: 0.92 });
+  const cactusCoords = [
+    [-26, -34, 1.05], [27, -36, 0.9], [28, 30, 1.15], [-29, 28, 0.95],
+    [-40, -10, 1.2], [42, 4, 1.0], [34, -18, 0.85], [-38, 12, 1.1],
+    [-55, -45, 1.3], [58, -42, 1.2], [60, 44, 1.15], [-52, 52, 1.25],
+    [18, -54, 1.0], [-20, 56, 1.1], [4, 62, 0.95], [-10, -64, 1.15],
+  ];
+  cactusCoords.forEach(([cx, cz, sc]) => addCactus(group, cx, cz, sc, cactusMat));
+
+  // Desert gravel boulders & outcrops
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x9c7b59, roughness: 0.96 });
+  const rockCoords = [
+    [-24, 34, 2.2, 1.3, 1.9], [24, -42, 2.8, 1.6, 2.2], [-34, -22, 1.8, 1.2, 1.6],
+    [34, 18, 2.5, 1.5, 2.1], [-18, -48, 3.1, 1.8, 2.4], [22, 42, 2.6, 1.4, 2.0],
+    [-46, 30, 3.5, 2.1, 2.9], [48, -28, 4.0, 2.3, 3.2],
+  ];
+  rockCoords.forEach(([rx, rz, sx, sy, sz]) => {
+    addDesertRock(group, rx, rz, sx, sy, sz, rockMat);
+    colliders.push({
+      minX: rx - sx * 0.72,
+      maxX: rx + sx * 0.72,
+      minZ: rz - sz * 0.72,
+      maxZ: rz + sz * 0.72,
+      maxY: sy * 1.4,
+    });
+  });
+
+  // Scattered small gravel pebble clusters along road edges for crisp Western texture
+  const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x8f7455, roughness: 0.96 });
+  for (let i = 0; i < 65; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const px = side * (7.2 + Math.random() * 14);
+    const pz = -42 + Math.random() * 84;
+    const pr = 0.08 + Math.random() * 0.22;
+    const peb = new THREE.Mesh(new THREE.DodecahedronGeometry(pr, 0), pebbleMat);
+    peb.scale.set(1.2, 0.55, 0.9);
+    peb.position.set(px, pr * 0.25, pz);
+    peb.receiveShadow = true;
+    group.add(peb);
+  }
+
+  // Rolling tumbleweeds blowing across the desert street!
+  const weedMat = new THREE.MeshStandardMaterial({
+    color: 0x8c6d45,
+    roughness: 1.0,
+    wireframe: true,
+  });
+  for (let i = 0; i < 4; i++) {
+    const weed = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45 + Math.random() * 0.18, 1), weedMat);
+    weed.position.set(-28 + Math.random() * 56, 0.45, -30 + i * 20);
+    weed.castShadow = true;
+    group.add(weed);
+    tumbleweeds.push({
+      mesh: weed,
+      speed: 1.8 + Math.random() * 1.6,
+      dir: Math.random() > 0.5 ? 1 : -1,
+      hopPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  function update(dt, elapsed, playerPos) {
+    // Flicker warm saloon & street lanterns subtly
+    for (let i = 0; i < lanternLights.length; i++) {
+      const l = lanternLights[i];
+      l.light.intensity =
+        l.baseIntensity + Math.sin(elapsed * 7.2 + l.phase) * 0.55 + Math.cos(elapsed * 13.5 + l.phase * 2) * 0.25;
+    }
+
+    // Gently swing Saloon batwing doors when player approaches
+    for (let i = 0; i < batwingRefs.length; i++) {
+      const ref = batwingRefs[i];
+      const dist = Math.hypot(playerPos.x - ref.worldPos.x, playerPos.z - ref.worldPos.z);
+      const targetSwing = dist < 3.4 ? 0.95 : Math.sin(elapsed * 1.2) * 0.05;
+      const d = ref.doors;
+      const spring = (targetSwing - d.swing) * 18;
+      d.vel = (d.vel + spring * dt) * Math.exp(-dt * 4.5);
+      d.swing += d.vel * dt;
+      d.leftPivot.rotation.y = -d.swing;
+      d.rightPivot.rotation.y = d.swing;
+    }
+
+    // Roll tumbleweeds across the sandy street
+    for (let i = 0; i < tumbleweeds.length; i++) {
+      const tw = tumbleweeds[i];
+      tw.mesh.position.x += tw.speed * tw.dir * dt;
+      tw.mesh.rotation.z -= tw.speed * tw.dir * dt * 2.1;
+      tw.mesh.rotation.x += dt * 0.8;
+      tw.hopPhase += dt * 4.5;
+      tw.mesh.position.y = 0.45 + Math.abs(Math.sin(tw.hopPhase)) * 0.22;
+      if (tw.mesh.position.x > 46) tw.mesh.position.x = -46;
+      if (tw.mesh.position.x < -46) tw.mesh.position.x = 46;
+    }
+  }
+
+  // Exact ground height helper matching terrain deformation
+  function getTerrainHeight(wx, wz) {
+    const distFromTown = Math.max(0, Math.hypot(wx, wz) - 44);
+    const blend = THREE.MathUtils.clamp(distFromTown / 48, 0, 1);
+    let h =
+      (Math.sin(wx * 0.032) * Math.cos(wz * 0.028) * 3.8 +
+        Math.sin((wx + wz) * 0.015) * 2.4 +
+        Math.cos(wx * 0.07 - wz * 0.05) * 0.9) *
+      blend;
+
+    // Check if standing on a raised boardwalk/porch
+    for (let i = 0; i < walkables.length; i++) {
+      const w = walkables[i];
+      if (wx >= w.minX && wx <= w.maxX && wz >= w.minZ && wz <= w.maxZ) {
+        h = Math.max(h, w.y);
+      }
+    }
+    return h;
+  }
+
+  return {
+    group,
+    colliders,
+    locations,
+    getTerrainHeight,
+    update,
+  };
+}
