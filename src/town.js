@@ -5,9 +5,8 @@ import {
   createWoodPlankTexture,
   createStoneTexture,
   createRoofTexture,
-  createSignTexture,
   createStripedAwningTexture,
-} from './textures.js';
+} from './textures.js?v=4';
 
 function addBox(parent, w, h, d, mat, x, y, z, shadow = true) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
