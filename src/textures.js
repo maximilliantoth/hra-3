@@ -102,9 +102,9 @@ function makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalSt
   return result;
 }
 
-// --- 1. Sand & Gravel Terrain PBR ---
+// --- 1. Sand & Gravel Terrain PBR (1024x1024 high-detail desert floor) ---
 export function createSandGravelTextures() {
-  const size = 512;
+  const size = 1024;
   const colorCanvas = makeCanvas(size, size);
   const heightCanvas = makeCanvas(size, size);
   const roughCanvas = makeCanvas(size, size);
@@ -113,106 +113,230 @@ export function createSandGravelTextures() {
   const rCtx = roughCanvas.getContext('2d');
   const rand = mulberry32(101);
 
-  // Warm sun-baked sand base
-  cCtx.fillStyle = '#cfa876';
+  // Warm sun-baked desert sand base
+  cCtx.fillStyle = '#cfa775';
   cCtx.fillRect(0, 0, size, size);
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
-  // Sand is very matte (~0.92-0.98)
-  rCtx.fillStyle = '#ebebeb';
+  // Sand is matte (~0.90-0.97)
+  rCtx.fillStyle = '#e8e8e8';
   rCtx.fillRect(0, 0, size, size);
 
-  // Soft wind-blown sand ripples
-  for (let i = 0; i < 42; i++) {
-    const y = rand() * size;
-    const h = 10 + rand() * 22;
-    const isRidge = rand() > 0.5;
-    const g = cCtx.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, 'rgba(232, 200, 152, 0.0)');
-    g.addColorStop(0.5, isRidge ? 'rgba(238, 209, 163, 0.24)' : 'rgba(162, 121, 74, 0.22)');
-    g.addColorStop(1, 'rgba(232, 200, 152, 0.0)');
-    cCtx.fillStyle = g;
-    cCtx.fillRect(0, y, size, h);
+  // Broad organic soil / sand color patches (tile-friendly radial splats)
+  for (let i = 0; i < 65; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 55 + rand() * 140;
+    const patchType = rand();
+    let rgb = '226, 194, 146';
+    let hTone = 148;
+    let rTone = 238;
+    if (patchType < 0.34) {
+      rgb = '156, 118, 76'; // darker dusty gravel pocket
+      hTone = 106;
+      rTone = 216;
+    } else if (patchType < 0.62) {
+      rgb = '196, 142, 92'; // warm terracotta ochre
+      hTone = 128;
+      rTone = 232;
+    }
+    const alpha = 0.11 + rand() * 0.14;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        const px = cx + ox * size;
+        const py = cy + oy * size;
+        if (px + rad < 0 || px - rad > size || py + rad < 0 || py - rad > size) continue;
+        const g = cCtx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
+        g.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
+        cCtx.fillStyle = g;
+        cCtx.beginPath();
+        cCtx.arc(px, py, rad, 0, Math.PI * 2);
+        cCtx.fill();
 
-    const hg = hCtx.createLinearGradient(0, y, 0, y + h);
-    hg.addColorStop(0, 'rgba(128,128,128,0)');
-    hg.addColorStop(0.5, isRidge ? 'rgba(205,205,205,0.45)' : 'rgba(65,65,65,0.42)');
-    hg.addColorStop(1, 'rgba(128,128,128,0)');
-    hCtx.fillStyle = hg;
-    hCtx.fillRect(0, y, size, h);
+        const hg = hCtx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
+        hg.addColorStop(0, `rgba(${hTone}, ${hTone}, ${hTone}, 0.24)`);
+        hg.addColorStop(1, 'rgba(128,128,128,0)');
+        hCtx.fillStyle = hg;
+        hCtx.beginPath();
+        hCtx.arc(px, py, rad, 0, Math.PI * 2);
+        hCtx.fill();
+
+        const rg = rCtx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
+        rg.addColorStop(0, `rgba(${rTone}, ${rTone}, ${rTone}, 0.22)`);
+        rg.addColorStop(1, 'rgba(232,232,232,0)');
+        rCtx.fillStyle = rg;
+        rCtx.beginPath();
+        rCtx.arc(px, py, rad, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    }
   }
 
-  // Fine sand grain noise (subtle glints in roughness map)
-  for (let i = 0; i < 9500; i++) {
+  // Wavy wind-blown desert sand ripples (seamless horizontally)
+  for (let i = 0; i < 64; i++) {
+    const baseY = rand() * size;
+    const freq = 1 + Math.floor(rand() * 3);
+    const phase = rand() * Math.PI * 2;
+    const amp = 4 + rand() * 9;
+    const width = 4 + rand() * 9;
+    const isRidge = rand() > 0.48;
+
+    cCtx.strokeStyle = isRidge ? 'rgba(242, 214, 168, 0.20)' : 'rgba(148, 108, 66, 0.19)';
+    cCtx.lineWidth = width;
+    cCtx.lineCap = 'round';
+    cCtx.beginPath();
+    for (let x = 0; x <= size; x += 24) {
+      const y = baseY + Math.sin((x / size) * Math.PI * 2 * freq + phase) * amp;
+      if (x === 0) cCtx.moveTo(x, y);
+      else cCtx.lineTo(x, y);
+    }
+    cCtx.stroke();
+
+    hCtx.strokeStyle = isRidge ? 'rgba(218, 218, 218, 0.34)' : 'rgba(58, 58, 58, 0.30)';
+    hCtx.lineWidth = width * 0.9;
+    hCtx.beginPath();
+    for (let x = 0; x <= size; x += 24) {
+      const y = baseY + Math.sin((x / size) * Math.PI * 2 * freq + phase) * amp;
+      if (x === 0) hCtx.moveTo(x, y);
+      else hCtx.lineTo(x, y);
+    }
+    hCtx.stroke();
+  }
+
+  // Occasional subtle cracked dry desert clay lines
+  cCtx.lineWidth = 1.1;
+  hCtx.lineWidth = 1.4;
+  for (let i = 0; i < 38; i++) {
+    let x = rand() * size;
+    let y = rand() * size;
+    let ang = rand() * Math.PI * 2;
+    const segs = 3 + Math.floor(rand() * 4);
+    cCtx.strokeStyle = `rgba(108, 78, 48, ${0.18 + rand() * 0.16})`;
+    hCtx.strokeStyle = 'rgba(34, 34, 34, 0.45)';
+    cCtx.beginPath();
+    hCtx.beginPath();
+    cCtx.moveTo(x, y);
+    hCtx.moveTo(x, y);
+    for (let s = 0; s < segs; s++) {
+      ang += (rand() - 0.5) * 1.1;
+      const len = 10 + rand() * 18;
+      x += Math.cos(ang) * len;
+      y += Math.sin(ang) * len;
+      cCtx.lineTo(x, y);
+      hCtx.lineTo(x, y);
+    }
+    cCtx.stroke();
+    hCtx.stroke();
+  }
+
+  // Fine sand grain noise + subtle quartz specular glints in roughness map
+  for (let i = 0; i < 24000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 0.6 + rand() * 1.4;
+    const r = 0.7 + rand() * 1.5;
     const v = rand();
-    if (v > 0.6) {
-      cCtx.fillStyle = `rgba(242, 219, 179, ${0.15 + rand() * 0.25})`;
-      hCtx.fillStyle = 'rgba(215, 215, 215, 0.36)';
-      // Occasional quartz grain catches a tiny specular glint
-      rCtx.fillStyle = v > 0.94 ? 'rgba(130, 130, 130, 0.55)' : 'rgba(238, 238, 238, 0.3)';
-    } else if (v > 0.25) {
-      cCtx.fillStyle = `rgba(155, 114, 68, ${0.15 + rand() * 0.25})`;
-      hCtx.fillStyle = 'rgba(85, 85, 85, 0.36)';
-      rCtx.fillStyle = 'rgba(248, 248, 248, 0.35)';
+    if (v > 0.62) {
+      cCtx.fillStyle = `rgba(244, 222, 184, ${0.16 + rand() * 0.24})`;
+      hCtx.fillStyle = 'rgba(218, 218, 218, 0.34)';
+      rCtx.fillStyle = v > 0.955 ? 'rgba(95, 95, 95, 0.68)' : 'rgba(235, 235, 235, 0.28)';
+    } else if (v > 0.28) {
+      cCtx.fillStyle = `rgba(154, 114, 70, ${0.16 + rand() * 0.24})`;
+      hCtx.fillStyle = 'rgba(84, 84, 84, 0.34)';
+      rCtx.fillStyle = 'rgba(246, 246, 246, 0.32)';
     } else {
-      cCtx.fillStyle = `rgba(120, 92, 62, ${0.18 + rand() * 0.22})`;
-      hCtx.fillStyle = 'rgba(60, 60, 60, 0.42)';
-      rCtx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+      cCtx.fillStyle = `rgba(116, 88, 58, ${0.18 + rand() * 0.22})`;
+      hCtx.fillStyle = 'rgba(56, 56, 56, 0.40)';
+      rCtx.fillStyle = 'rgba(255, 255, 255, 0.36)';
     }
     cCtx.fillRect(x, y, r, r);
     hCtx.fillRect(x, y, r, r);
     rCtx.fillRect(x, y, r, r);
   }
 
-  // Scattered gravel pebbles (slightly smoother than dry sand)
-  for (let i = 0; i < 1100; i++) {
+  // Multi-sized gravel pebbles with dark contact AO shadow & smoother stone specular
+  for (let i = 0; i < 2400; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rx = 1.2 + rand() * 3.8;
-    const ry = 0.9 + rand() * 2.8;
+    const big = rand() > 0.88;
+    const rx = big ? 3.2 + rand() * 5.2 : 1.1 + rand() * 3.0;
+    const ry = rx * (0.58 + rand() * 0.32);
     const angle = rand() * Math.PI;
-    const tone = 95 + Math.floor(rand() * 80);
-    const warm = Math.floor(rand() * 24);
+    const tone = big ? 88 + Math.floor(rand() * 88) : 95 + Math.floor(rand() * 78);
+    const warm = Math.floor(rand() * 30);
+    const redShift = rand() > 0.72 ? 18 : 0;
+
+    // Contact AO shadow slightly offset beneath each pebble
+    cCtx.save();
+    cCtx.translate(x + 0.8, y + 1.0);
+    cCtx.rotate(angle);
+    cCtx.fillStyle = 'rgba(62, 42, 24, 0.34)';
+    cCtx.beginPath();
+    cCtx.ellipse(0, 0, rx * 1.14, ry * 1.14, 0, 0, Math.PI * 2);
+    cCtx.fill();
+    cCtx.restore();
+
+    // Pebble albedo with sunlit top-left bevel
     cCtx.save();
     cCtx.translate(x, y);
     cCtx.rotate(angle);
-    cCtx.fillStyle = `rgba(${tone + warm}, ${tone + Math.floor(warm * 0.4)}, ${tone - 14}, ${0.45 + rand() * 0.4})`;
+    const pg = cCtx.createLinearGradient(-rx * 0.6, -ry * 0.6, rx * 0.7, ry * 0.7);
+    pg.addColorStop(0, `rgba(${Math.min(255, tone + warm + redShift + 26)}, ${Math.min(255, tone + Math.floor(warm * 0.5) + 18)}, ${Math.min(255, tone - 6 + 10)}, 0.92)`);
+    pg.addColorStop(1, `rgba(${Math.max(40, tone + warm + redShift - 24)}, ${Math.max(35, tone + Math.floor(warm * 0.4) - 22)}, ${Math.max(30, tone - 28)}, 0.92)`);
+    cCtx.fillStyle = pg;
     cCtx.beginPath();
     cCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     cCtx.fill();
     cCtx.restore();
 
+    // Raised pebble dome in height map
     hCtx.save();
     hCtx.translate(x, y);
     hCtx.rotate(angle);
-    const hVal = 195 + Math.floor(rand() * 60);
-    hCtx.fillStyle = `rgba(${hVal}, ${hVal}, ${hVal}, 0.85)`;
+    const hg = hCtx.createRadialGradient(-rx * 0.2, -ry * 0.2, rx * 0.1, 0, 0, rx * 1.05);
+    hg.addColorStop(0, big ? 'rgba(255,255,255,0.95)' : 'rgba(235,235,235,0.88)');
+    hg.addColorStop(1, 'rgba(130,130,130,0.0)');
+    hCtx.fillStyle = hg;
     hCtx.beginPath();
-    hCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    hCtx.ellipse(0, 0, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
     hCtx.fill();
     hCtx.restore();
 
+    // Desert pebbles are slightly smoother than dry sand
     rCtx.save();
     rCtx.translate(x, y);
     rCtx.rotate(angle);
-    const rVal = 165 + Math.floor(rand() * 45);
-    rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.8)`;
+    const rVal = 135 + Math.floor(rand() * 55);
+    rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.85)`;
     rCtx.beginPath();
     rCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     rCtx.fill();
     rCtx.restore();
   }
 
+  // Tiny scattered dry twigs / desert plant chaff specks
+  cCtx.lineCap = 'round';
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const ang = rand() * Math.PI * 2;
+    const len = 3 + rand() * 8;
+    const olive = rand() > 0.55;
+    cCtx.strokeStyle = olive ? 'rgba(122, 114, 68, 0.45)' : 'rgba(168, 136, 86, 0.48)';
+    cCtx.lineWidth = 0.9 + rand() * 0.9;
+    cCtx.beginPath();
+    cCtx.moveTo(x, y);
+    cCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    cCtx.stroke();
+  }
+
   return makePBRSet({
     colorCanvas,
     heightCanvas,
     roughCanvas,
-    normalStrength: 2.8,
-    repeatX: 36,
-    repeatY: 36,
+    normalStrength: 3.6,
+    repeatX: 52,
+    repeatY: 52,
   });
 }
 
@@ -915,9 +1039,9 @@ export function createDesertRockPBR(baseHex = '#b16d47', seed = 801, repeatX = 2
   });
 }
 
-// --- 11. Saguaro Cactus Pleated Skin PBR ---
+// --- 11. Saguaro Cactus Pleated Skin PBR (512x512 with ribs, waxy sheen & spines) ---
 export function createCactusPBR(seed = 851) {
-  const size = 256;
+  const size = 512;
   const colorCanvas = makeCanvas(size, size);
   const heightCanvas = makeCanvas(size, size);
   const roughCanvas = makeCanvas(size, size);
@@ -926,40 +1050,88 @@ export function createCactusPBR(seed = 851) {
   const rCtx = roughCanvas.getContext('2d');
   const rand = mulberry32(seed);
 
-  // Neutral white-ish base so InstancedMesh instanceColor tints naturally
-  cCtx.fillStyle = '#e8e8e8';
+  // Neutral bright base so InstancedMesh instanceColor tints olive-green naturally
+  cCtx.fillStyle = '#e5e5e5';
   cCtx.fillRect(0, 0, size, size);
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
-  // Waxy desert cactus sheen
-  rCtx.fillStyle = '#bebebe';
+  rCtx.fillStyle = '#b4b4b4';
   rCtx.fillRect(0, 0, size, size);
 
-  const ribs = 16;
+  const ribs = 14;
   const rw = size / ribs;
   for (let i = 0; i < ribs; i++) {
     const x0 = i * rw;
     const cg = cCtx.createLinearGradient(x0, 0, x0 + rw, 0);
-    cg.addColorStop(0, '#c8c8c8');
-    cg.addColorStop(0.5, '#f5f5f5');
-    cg.addColorStop(1, '#c8c8c8');
+    cg.addColorStop(0.0, '#9e9e9e');
+    cg.addColorStop(0.22, '#dcdcdc');
+    cg.addColorStop(0.5, '#f8f8f8');
+    cg.addColorStop(0.78, '#dcdcdc');
+    cg.addColorStop(1.0, '#9e9e9e');
     cCtx.fillStyle = cg;
     cCtx.fillRect(x0, 0, rw, size);
 
     const hg = hCtx.createLinearGradient(x0, 0, x0 + rw, 0);
-    hg.addColorStop(0, '#2c2c2c');
-    hg.addColorStop(0.5, '#f0f0f0');
-    hg.addColorStop(1, '#2c2c2c');
+    hg.addColorStop(0.0, '#1e1e1e');
+    hg.addColorStop(0.28, '#a0a0a0');
+    hg.addColorStop(0.5, '#f5f5f5');
+    hg.addColorStop(0.72, '#a0a0a0');
+    hg.addColorStop(1.0, '#1e1e1e');
     hCtx.fillStyle = hg;
     hCtx.fillRect(x0, 0, rw, size);
 
-    // Subtle spine tufts along rib ridges
-    for (let y = 12; y < size; y += 22) {
+    // Waxy crests are slightly smoother than dusty valleys
+    const rg = rCtx.createLinearGradient(x0, 0, x0 + rw, 0);
+    rg.addColorStop(0.0, '#e6e6e6');
+    rg.addColorStop(0.5, '#969696');
+    rg.addColorStop(1.0, '#e6e6e6');
+    rCtx.fillStyle = rg;
+    rCtx.fillRect(x0, 0, rw, size);
+  }
+
+  // Organic dusty skin mottling
+  for (let i = 0; i < 1600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 1 + rand() * 3.5;
+    cCtx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(80,74,58,0.12)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, rad, 0, Math.PI * 2);
+    cCtx.fill();
+  }
+
+  // Subtle sun-bleached corking / woody bark near base of cactus
+  const baseGrad = cCtx.createLinearGradient(0, size * 0.82, 0, size);
+  baseGrad.addColorStop(0, 'rgba(155, 132, 92, 0.0)');
+  baseGrad.addColorStop(1, 'rgba(155, 132, 92, 0.42)');
+  cCtx.fillStyle = baseGrad;
+  cCtx.fillRect(0, size * 0.82, size, size * 0.18);
+
+  // Detailed areole cushions & radiating pale-gold spine needles along every rib crest
+  for (let i = 0; i < ribs; i++) {
+    const cx = i * rw + rw * 0.5;
+    for (let y = 16; y < size; y += 26) {
       const sy = y + (rand() - 0.5) * 4;
-      cCtx.fillStyle = 'rgba(255, 244, 210, 0.75)';
-      cCtx.fillRect(x0 + rw * 0.5 - 1, sy, 2, 2);
+      // Radiating tiny spines
+      cCtx.strokeStyle = 'rgba(255, 246, 214, 0.85)';
+      cCtx.lineWidth = 0.8;
+      for (let s = 0; s < 5; s++) {
+        const ang = (s / 5) * Math.PI * 2 + rand() * 0.5;
+        const len = 3.5 + rand() * 4.5;
+        cCtx.beginPath();
+        cCtx.moveTo(cx, sy);
+        cCtx.lineTo(cx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+        cCtx.stroke();
+      }
+      // Fuzzy cream areole tuft
+      cCtx.fillStyle = 'rgba(248, 238, 204, 0.92)';
+      cCtx.beginPath();
+      cCtx.arc(cx, sy, 2.0, 0, Math.PI * 2);
+      cCtx.fill();
       hCtx.fillStyle = '#ffffff';
-      hCtx.fillRect(x0 + rw * 0.5 - 1, sy, 2, 2);
+      hCtx.beginPath();
+      hCtx.arc(cx, sy, 2.2, 0, Math.PI * 2);
+      hCtx.fill();
     }
   }
 
@@ -967,7 +1139,7 @@ export function createCactusPBR(seed = 851) {
     colorCanvas,
     heightCanvas,
     roughCanvas,
-    normalStrength: 2.8,
+    normalStrength: 3.6,
   });
 }
 

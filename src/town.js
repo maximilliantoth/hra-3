@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createSandGravelTextures,
   createRoadGravelPBR,
@@ -10,7 +11,7 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=34';
+} from './textures.js?v=35';
 import { createClothSimulation } from './cloth.js?v=34';
 
 function makePBRMaterial(pbr, extra = {}) {
@@ -785,7 +786,7 @@ export function createWesternTown() {
   terrainGeo.computeVertexNormals();
 
   const terrainMat = makePBRMaterial(sandPBR, {
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(1.35, 1.35),
     metalness: 0.0,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
@@ -1437,9 +1438,73 @@ export function createWesternTown() {
     return [Math.cos(angle) * maxDist, Math.sin(angle) * maxDist];
   }
 
-  // 1. Instanced Saguaro Cacti (trunks + arms across the entire open world in 2 draw calls)
+  // 1. Sculpted Instanced Saguaro Cacti (fluted pleated trunks, curved J-arms & crown flowers)
+  function createFlutedCactusTrunkGeo(height = 3.8, baseR = 0.28, topR = 0.24, ribs = 14) {
+    const geo = new THREE.CylinderGeometry(topR, baseR, height, ribs * 2, 18, false);
+    geo.translate(0, height * 0.5, 0);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const r = Math.hypot(vx, vz);
+      if (r < 0.001) continue;
+      const t = vy / height;
+      const angle = Math.atan2(vz, vx);
+      // Natural swelling waist + slightly rooted base + smoothly rounded dome crown
+      let profile = 1.0 + Math.sin(t * Math.PI) * 0.14 - (1 - t) * (1 - t) * 0.06;
+      if (t > 0.86) {
+        const capT = (t - 0.86) / 0.14;
+        profile *= Math.sqrt(Math.max(0.02, 1.0 - capT * capT * 0.92));
+      }
+      const ribAmp = (0.085 + 0.03 * Math.sin(t * Math.PI)) * (t > 0.92 ? 0.35 : 1.0);
+      const flute = 1.0 + Math.cos(angle * ribs) * ribAmp;
+      const scale = profile * flute;
+      pos.setX(i, vx * scale);
+      pos.setZ(i, vz * scale);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  function createFlutedCactusArmGeo(ribs = 12) {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.08, 0.0, 0.0),
+      new THREE.Vector3(0.42, 0.02, 0.0),
+      new THREE.Vector3(0.74, 0.22, 0.0),
+      new THREE.Vector3(0.84, 0.68, 0.0),
+      new THREE.Vector3(0.82, 1.38, 0.0),
+    ]);
+    const tubularSegs = 16;
+    const radialSegs = ribs * 2;
+    const geo = new THREE.TubeGeometry(curve, tubularSegs, 0.155, radialSegs, false);
+    const pos = geo.attributes.position;
+    const vCenter = new THREE.Vector3();
+    const vDir = new THREE.Vector3();
+    for (let ti = 0; ti <= tubularSegs; ti++) {
+      const t = ti / tubularSegs;
+      curve.getPointAt(t, vCenter);
+      let taper = 1.0;
+      if (t < 0.15) taper = 0.88 + t * 0.8;
+      if (t > 0.84) {
+        const capT = (t - 0.84) / 0.16;
+        taper = Math.sqrt(Math.max(0.015, 1.0 - capT * capT * 0.96));
+      }
+      for (let ri = 0; ri <= radialSegs; ri++) {
+        const idx = ti * (radialSegs + 1) + ri;
+        const angle = (ri / radialSegs) * Math.PI * 2;
+        const flute = 1.0 + Math.cos(angle * ribs) * 0.095 * (t > 0.9 ? 0.3 : 1.0);
+        vDir.set(pos.getX(idx) - vCenter.x, pos.getY(idx) - vCenter.y, pos.getZ(idx) - vCenter.z);
+        vDir.multiplyScalar(taper * flute);
+        pos.setXYZ(idx, vCenter.x + vDir.x, vCenter.y + vDir.y, vCenter.z + vDir.z);
+      }
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   const cactusMat = makePBRMaterial(createCactusPBR(851), {
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(1.25, 1.25),
   });
   const fixedCacti = [
     [-26, -34, 1.05], [27, -36, 0.9], [28, 30, 1.15], [-29, 28, 0.95],
@@ -1448,31 +1513,41 @@ export function createWesternTown() {
     [18, -54, 1.0], [-20, 56, 1.1], [4, 62, 0.95], [-10, -64, 1.15],
   ];
   const extraCacti = [];
-  for (let i = 0; i < 150; i++) {
-    const [cx, cz] = sampleWorldPos(34, 232, true, true);
-    extraCacti.push([cx, cz, 0.72 + iRand() * 0.78]);
+  for (let i = 0; i < 160; i++) {
+    const [cx, cz] = sampleWorldPos(32, 232, true, true);
+    extraCacti.push([cx, cz, 0.72 + iRand() * 0.82]);
   }
   const allCacti = fixedCacti.concat(extraCacti);
-  const cactusTrunkGeo = new THREE.CylinderGeometry(0.24, 0.29, 3.6, 8);
-  const cactusArmGeo = new THREE.CylinderGeometry(0.15, 0.17, 1.2, 7);
+  const cactusTrunkGeo = createFlutedCactusTrunkGeo(3.8, 0.29, 0.24, 14);
+  const cactusArmGeo = createFlutedCactusArmGeo(12);
+  const cactusFlowerGeo = new THREE.DodecahedronGeometry(0.11, 0);
+  const cactusFlowerMat = new THREE.MeshStandardMaterial({ color: 0xfff0c2, roughness: 0.78 });
+
+  const maxArms = allCacti.length * 3;
   const cactusTrunks = new THREE.InstancedMesh(cactusTrunkGeo, cactusMat, allCacti.length);
-  const cactusArms = new THREE.InstancedMesh(cactusArmGeo, cactusMat, allCacti.length * 4);
+  const cactusArms = new THREE.InstancedMesh(cactusArmGeo, cactusMat, maxArms);
+  const cactusFlowers = new THREE.InstancedMesh(cactusFlowerGeo, cactusFlowerMat, allCacti.length);
   cactusTrunks.castShadow = true;
+  cactusTrunks.receiveShadow = true;
   cactusArms.castShadow = true;
+  cactusArms.receiveShadow = true;
+
   let armIdx = 0;
+  let flowerIdx = 0;
   allCacti.forEach(([cx, cz, sc], idx) => {
     const cy = sampleTerrainY(cx, cz);
     const ry = iRand() * Math.PI * 2;
-    const sinR = Math.sin(ry);
-    const cosR = Math.cos(ry);
+    const leanX = (iRand() - 0.5) * 0.06;
+    const leanZ = (iRand() - 0.5) * 0.06;
 
-    dummy.position.set(cx, cy + 1.8 * sc, cz);
-    dummy.rotation.set(0, ry, 0);
-    dummy.scale.setScalar(sc);
+    dummy.position.set(cx, cy - 0.08 * sc, cz);
+    dummy.rotation.set(leanX, ry, leanZ);
+    dummy.scale.set(sc * (0.94 + iRand() * 0.14), sc * (0.92 + iRand() * 0.22), sc * (0.94 + iRand() * 0.14));
     dummy.updateMatrix();
     cactusTrunks.setMatrixAt(idx, dummy.matrix);
-    instColor.setHSL(0.27 + (iRand() - 0.5) * 0.05, 0.28, 0.31 + (iRand() - 0.5) * 0.08);
+    instColor.setHSL(0.265 + (iRand() - 0.5) * 0.045, 0.3 + (iRand() - 0.5) * 0.06, 0.3 + (iRand() - 0.5) * 0.07);
     cactusTrunks.setColorAt(idx, instColor);
+
     if (Math.abs(cx) < 215 && Math.abs(cz) < 215) {
       const cr = 0.32 * sc;
       colliders.push({
@@ -1480,32 +1555,44 @@ export function createWesternTown() {
         maxX: cx + cr,
         minZ: cz - cr,
         maxZ: cz + cr,
-        maxY: cy + 3.8 * sc,
+        maxY: cy + 3.9 * sc,
       });
     }
 
-    const parts = [
-      { lx: -0.52, ly: 2.05, lz: 0, rz: Math.PI / 2, sy: 0.95 },
-      { lx: -0.98, ly: 2.65, lz: 0, rz: 0, sy: 1.05 },
-      { lx: 0.45, ly: 1.55, lz: 0, rz: Math.PI / 2, sy: 0.8 },
-      { lx: 0.86, ly: 2.05, lz: 0, rz: 0, sy: 0.88 },
-    ];
-    for (let p = 0; p < parts.length; p++) {
-      const pt = parts[p];
-      dummy.position.set(cx + pt.lx * sc * cosR, cy + pt.ly * sc, cz - pt.lx * sc * sinR);
-      dummy.rotation.set(0, ry, pt.rz);
-      dummy.scale.set(sc, sc * pt.sy, sc);
+    // Organic 1 to 3 curved arms per saguaro
+    const armRoll = iRand();
+    const armCount = armRoll < 0.15 ? 1 : armRoll < 0.72 ? 2 : 3;
+    for (let a = 0; a < armCount; a++) {
+      const armYaw = ry + (a === 0 ? 0 : a === 1 ? Math.PI + (iRand() - 0.5) * 0.7 : Math.PI * 0.5 + (iRand() - 0.5) * 0.8);
+      const attachH = (1.3 + a * 0.42 + (iRand() - 0.5) * 0.35) * sc;
+      const armSc = sc * (0.76 + iRand() * 0.36);
+      dummy.position.set(cx, cy + attachH, cz);
+      dummy.rotation.set(0, armYaw, (iRand() - 0.5) * 0.12);
+      dummy.scale.set(armSc, armSc * (0.85 + iRand() * 0.38), armSc);
       dummy.updateMatrix();
       cactusArms.setMatrixAt(armIdx, dummy.matrix);
       cactusArms.setColorAt(armIdx, instColor);
       armIdx++;
     }
+
+    // Occasional tiny creamy desert flower bud on the crown
+    if (iRand() > 0.55) {
+      dummy.position.set(cx + (iRand() - 0.5) * 0.12, cy + 3.74 * sc, cz + (iRand() - 0.5) * 0.12);
+      dummy.rotation.set(0, iRand() * Math.PI * 2, 0);
+      dummy.scale.set(sc * 0.9, sc * 0.6, sc * 0.9);
+      dummy.updateMatrix();
+      cactusFlowers.setMatrixAt(flowerIdx, dummy.matrix);
+      flowerIdx++;
+    }
   });
+  cactusArms.count = armIdx;
+  cactusFlowers.count = flowerIdx;
   cactusTrunks.instanceMatrix.needsUpdate = true;
   cactusArms.instanceMatrix.needsUpdate = true;
+  cactusFlowers.instanceMatrix.needsUpdate = true;
   if (cactusTrunks.instanceColor) cactusTrunks.instanceColor.needsUpdate = true;
   if (cactusArms.instanceColor) cactusArms.instanceColor.needsUpdate = true;
-  group.add(cactusTrunks, cactusArms);
+  group.add(cactusTrunks, cactusArms, cactusFlowers);
 
   // 2. Town-edge collidable boulders (kept with AABBs)
   const rockMat = makePBRMaterial(createDesertRockPBR('#9c7b59', 811, 1, 1), {
@@ -1599,112 +1686,160 @@ export function createWesternTown() {
   if (spireMesh.instanceColor) spireMesh.instanceColor.needsUpdate = true;
   group.add(spireMesh);
 
-  // 5. Instanced Gravel Pebbles across streets & entire open desert (1600 pebbles in 1 draw call)
-  const pebbleMat = makePBRMaterial(createDesertRockPBR('#e0e0e0', 831, 1, 1), {
-    normalScale: new THREE.Vector2(0.8, 0.8),
+  // 5. Instanced Smooth Desert Pebbles across streets & entire open desert (2200 pebbles in 1 draw call)
+  const pebbleMat = makePBRMaterial(createDesertRockPBR('#e2e2e2', 831, 1, 1), {
+    normalScale: new THREE.Vector2(1.0, 1.0),
   });
-  const pebbleGeo = new THREE.DodecahedronGeometry(1, 0);
-  const pebbleCount = 1600;
+  const pebbleGeo = new THREE.IcosahedronGeometry(1, 1);
+  {
+    const pPos = pebbleGeo.attributes.position;
+    for (let i = 0; i < pPos.count; i++) {
+      const vx = pPos.getX(i);
+      const vy = pPos.getY(i);
+      const vz = pPos.getZ(i);
+      const wob = 0.86 + 0.24 * Math.sin(vx * 3.1 + vy * 2.4) * Math.cos(vz * 2.7);
+      pPos.setXYZ(i, vx * wob, vy * wob, vz * wob);
+    }
+    pebbleGeo.computeVertexNormals();
+  }
+  const pebbleCount = 2200;
   const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
   pebbleMesh.receiveShadow = true;
   for (let i = 0; i < pebbleCount; i++) {
     let px;
     let pz;
-    if (i < 420) {
+    if (i < 680) {
       const side = i % 2 === 0 ? -1 : 1;
-      px = side * (5.8 + iRand() * 22);
-      pz = -58 + iRand() * 116;
+      px = side * (4.6 + iRand() * 24);
+      pz = -60 + iRand() * 120;
     } else {
-      [px, pz] = sampleWorldPos(22, 232, false, false);
+      [px, pz] = sampleWorldPos(20, 232, false, false);
     }
-    const pr = 0.06 + iRand() * 0.24;
+    const pr = 0.05 + iRand() * 0.23;
     const py = sampleTerrainY(px, pz);
-    dummy.position.set(px, py + pr * 0.22, pz);
+    dummy.position.set(px, py + pr * 0.2, pz);
     dummy.rotation.set(iRand() * 0.5, iRand() * Math.PI * 2, iRand() * 0.5);
-    dummy.scale.set(pr * (1.0 + iRand() * 0.55), pr * 0.52, pr * (0.8 + iRand() * 0.45));
+    dummy.scale.set(pr * (1.0 + iRand() * 0.65), pr * (0.42 + iRand() * 0.26), pr * (0.78 + iRand() * 0.52));
     dummy.updateMatrix();
     pebbleMesh.setMatrixAt(i, dummy.matrix);
-    instColor.setHSL(0.08 + (iRand() - 0.5) * 0.03, 0.22 + iRand() * 0.14, 0.42 + (iRand() - 0.5) * 0.2);
+    instColor.setHSL(0.075 + (iRand() - 0.5) * 0.035, 0.2 + iRand() * 0.16, 0.44 + (iRand() - 0.5) * 0.22);
     pebbleMesh.setColorAt(i, instColor);
   }
   pebbleMesh.instanceMatrix.needsUpdate = true;
   if (pebbleMesh.instanceColor) pebbleMesh.instanceColor.needsUpdate = true;
   group.add(pebbleMesh);
 
-  // 6. Instanced Dry Desert Scrub / Sagebrush (520 clustered bushes in 1 draw call)
-  const scrubGeo = new THREE.DodecahedronGeometry(0.42, 0);
-  const scrubMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98 });
-  const scrubCount = 520;
+  // 6. Instanced Multi-Cluster Desert Sagebrush / Scrub (560 bushes in 1 draw call)
+  const scrubParts = [];
+  const puffOffsets = [
+    [0, 0.22, 0, 0.28, 0.18, 0.26],
+    [-0.22, 0.19, 0.12, 0.22, 0.16, 0.2],
+    [0.24, 0.21, -0.08, 0.23, 0.15, 0.21],
+    [0.06, 0.28, 0.18, 0.2, 0.16, 0.19],
+    [-0.1, 0.16, -0.2, 0.21, 0.14, 0.18],
+  ];
+  for (const [ox, oy, oz, sx, sy, sz] of puffOffsets) {
+    const g = new THREE.DodecahedronGeometry(1, 0).toNonIndexed();
+    g.scale(sx, sy, sz);
+    g.translate(ox, oy, oz);
+    scrubParts.push(g);
+  }
+  const scrubGeo = mergeGeometries(scrubParts, false);
+  scrubParts.forEach((g) => g.dispose());
+  const scrubMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
+  const scrubCount = 560;
   const scrubMesh = new THREE.InstancedMesh(scrubGeo, scrubMat, scrubCount);
+  scrubMesh.castShadow = true;
   scrubMesh.receiveShadow = true;
   for (let i = 0; i < scrubCount; i++) {
-    const [sx, sz] = sampleWorldPos(24, 234, true, true);
+    const [sx, sz] = sampleWorldPos(22, 234, true, true);
     const sy = sampleTerrainY(sx, sz);
-    const sc = 0.6 + iRand() * 1.35;
-    dummy.position.set(sx, sy + 0.18 * sc, sz);
-    dummy.rotation.set(iRand() * 0.25, iRand() * Math.PI * 2, iRand() * 0.25);
-    dummy.scale.set(sc * 1.25, sc * 0.62, sc * 1.1);
+    const sc = 0.65 + iRand() * 1.3;
+    dummy.position.set(sx, sy - 0.02, sz);
+    dummy.rotation.set((iRand() - 0.5) * 0.18, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.18);
+    dummy.scale.set(sc * (0.95 + iRand() * 0.3), sc * (0.78 + iRand() * 0.32), sc * (0.95 + iRand() * 0.3));
     dummy.updateMatrix();
     scrubMesh.setMatrixAt(i, dummy.matrix);
-    instColor.setHSL(0.2 + (iRand() - 0.5) * 0.08, 0.24, 0.34 + (iRand() - 0.5) * 0.12);
+    instColor.setHSL(0.21 + (iRand() - 0.5) * 0.07, 0.21, 0.35 + (iRand() - 0.5) * 0.11);
     scrubMesh.setColorAt(i, instColor);
   }
   scrubMesh.instanceMatrix.needsUpdate = true;
   if (scrubMesh.instanceColor) scrubMesh.instanceColor.needsUpdate = true;
   group.add(scrubMesh);
 
-  // 7. Instanced Dry Golden Grass Tufts across roadsides & whole desert (680 tufts in 1 draw call)
-  const grassGeo = new THREE.ConeGeometry(0.14, 0.48, 5);
-  const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
-  const grassCount = 680;
+  // 7. Instanced Multi-Blade Dry Golden Grass Tufts (780 natural clumps in 1 draw call)
+  const grassParts = [];
+  for (let b = 0; b < 7; b++) {
+    const g = new THREE.ConeGeometry(0.038, 0.42 + (b % 3) * 0.11, 4).toNonIndexed();
+    g.translate(0, 0.22 + (b % 3) * 0.055, 0);
+    const yaw = (b / 7) * Math.PI * 2 + 0.18;
+    const tilt = 0.24 + (b % 2) * 0.22;
+    g.rotateZ(tilt);
+    g.rotateY(yaw);
+    g.translate(Math.cos(yaw) * 0.04, 0, Math.sin(yaw) * 0.04);
+    grassParts.push(g);
+  }
+  const grassGeo = mergeGeometries(grassParts, false);
+  grassParts.forEach((g) => g.dispose());
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
+  const grassCount = 780;
   const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+  grassMesh.receiveShadow = true;
   for (let i = 0; i < grassCount; i++) {
     let gx;
     let gz;
-    if (i < 220) {
+    if (i < 260) {
       const side = i % 2 === 0 ? -1 : 1;
-      gx = side * (8.1 + iRand() * 26);
+      gx = side * (7.2 + iRand() * 26);
       gz = -56 + iRand() * 112;
     } else {
-      [gx, gz] = sampleWorldPos(22, 232, true, true);
+      [gx, gz] = sampleWorldPos(20, 232, true, true);
     }
     const gy = sampleTerrainY(gx, gz);
-    const gsc = 0.55 + iRand() * 1.05;
-    dummy.position.set(gx, gy + 0.2 * gsc, gz);
-    dummy.rotation.set((iRand() - 0.5) * 0.25, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.25);
-    dummy.scale.set(gsc, gsc, gsc);
+    const gsc = 0.65 + iRand() * 1.1;
+    dummy.position.set(gx, gy - 0.02, gz);
+    dummy.rotation.set((iRand() - 0.5) * 0.18, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.18);
+    dummy.scale.set(gsc, gsc * (0.8 + iRand() * 0.45), gsc);
     dummy.updateMatrix();
     grassMesh.setMatrixAt(i, dummy.matrix);
-    instColor.setHSL(0.11 + (iRand() - 0.5) * 0.04, 0.38, 0.48 + (iRand() - 0.5) * 0.12);
+    instColor.setHSL(0.115 + (iRand() - 0.5) * 0.055, 0.34, 0.46 + (iRand() - 0.5) * 0.14);
     grassMesh.setColorAt(i, instColor);
   }
   grassMesh.instanceMatrix.needsUpdate = true;
   if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
   group.add(grassMesh);
 
-  // 8. Instanced Desert Yucca / Agave Rosettes (220 plants * 4 blades in 1 draw call)
-  const agaveCount = 220;
-  const agaveBladeGeo = new THREE.ConeGeometry(0.085, 0.92, 4);
-  const agaveMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
-  const agaveMesh = new THREE.InstancedMesh(agaveBladeGeo, agaveMat, agaveCount * 4);
+  // 8. Instanced Layered Desert Yucca / Agave Rosettes (240 plants * 12 blades in 1 draw call)
+  const agaveParts = [];
+  for (let b = 0; b < 12; b++) {
+    const isInner = b < 4;
+    const len = isInner ? 0.72 : 0.96;
+    const g = new THREE.ConeGeometry(isInner ? 0.068 : 0.088, len, 4).toNonIndexed();
+    g.scale(1.0, 1.0, 0.38);
+    g.translate(0, len * 0.48, 0);
+    g.rotateX(isInner ? 0.42 : 0.92);
+    const yaw = isInner ? (b / 4) * Math.PI * 2 + 0.35 : ((b - 4) / 8) * Math.PI * 2;
+    g.rotateY(yaw);
+    agaveParts.push(g);
+  }
+  const agaveGeo = mergeGeometries(agaveParts, false);
+  agaveParts.forEach((g) => g.dispose());
+  const agaveCount = 240;
+  const agaveMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 });
+  const agaveMesh = new THREE.InstancedMesh(agaveGeo, agaveMat, agaveCount);
+  agaveMesh.castShadow = true;
   agaveMesh.receiveShadow = true;
-  let bladeIdx = 0;
   for (let i = 0; i < agaveCount; i++) {
-    const [ax, az] = sampleWorldPos(28, 230, true, true);
+    const [ax, az] = sampleWorldPos(26, 230, true, true);
     const ay = sampleTerrainY(ax, az);
-    const sc = 0.65 + iRand() * 0.85;
-    const baseYaw = iRand() * Math.PI * 2;
-    instColor.setHSL(0.28 + (iRand() - 0.5) * 0.05, 0.26, 0.34 + (iRand() - 0.5) * 0.09);
-    for (let b = 0; b < 4; b++) {
-      const yaw = baseYaw + (b * Math.PI) / 2 + (iRand() - 0.5) * 0.25;
-      dummy.position.set(ax + Math.sin(yaw) * 0.18 * sc, ay + 0.32 * sc, az + Math.cos(yaw) * 0.18 * sc);
-      dummy.rotation.set(Math.cos(yaw) * 0.62, yaw, -Math.sin(yaw) * 0.62);
-      dummy.scale.set(sc, sc, sc * 0.6);
-      dummy.updateMatrix();
-      agaveMesh.setMatrixAt(bladeIdx, dummy.matrix);
-      agaveMesh.setColorAt(bladeIdx, instColor);
-      bladeIdx++;
-    }
+    const sc = 0.65 + iRand() * 0.92;
+    dummy.position.set(ax, ay - 0.02, az);
+    dummy.rotation.set((iRand() - 0.5) * 0.12, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.12);
+    dummy.scale.setScalar(sc);
+    dummy.updateMatrix();
+    agaveMesh.setMatrixAt(i, dummy.matrix);
+    instColor.setHSL(0.32 + (iRand() - 0.5) * 0.06, 0.22, 0.33 + (iRand() - 0.5) * 0.09);
+    agaveMesh.setColorAt(i, instColor);
   }
   agaveMesh.instanceMatrix.needsUpdate = true;
   if (agaveMesh.instanceColor) agaveMesh.instanceColor.needsUpdate = true;
