@@ -930,7 +930,7 @@ export function createOldShatterhandCharacter() {
   const lerp = THREE.MathUtils.lerp;
   const clamp = THREE.MathUtils.clamp;
 
-  function updateAnimation(dt, speedRatio, isGrounded, velY = 0, isMounted = false, mountPhase = 0, kickPhase = 0) {
+  function updateAnimation(dt, speedRatio, isGrounded, velY = 0, isMounted = false, mountPhase = 0, kickPhase = 0, mountSwing = 0) {
     if (!loaded || !mixer || !actions || !model) return;
     bandanaTime += dt;
 
@@ -980,7 +980,12 @@ export function createOldShatterhandCharacter() {
     if (isMounted) {
       target = 'Idle';
       model.rotation.x = lerp(model.rotation.x, 0, Math.min(1, dt * 10));
-      model.position.y = lerp(model.position.y, baseModelY - 0.86, Math.min(1, dt * 12));
+      model.position.y = lerp(model.position.y, baseModelY - 0.84, Math.min(1, dt * 12));
+    } else if (mountSwing > 0.01) {
+      target = 'Idle';
+      // Forward athletic lean toward the saddle horn while swinging the right leg over
+      model.rotation.x = lerp(model.rotation.x, mountSwing * 0.24, Math.min(1, dt * 14));
+      model.position.y = lerp(model.position.y, baseModelY - mountPhase * 0.82, Math.min(1, dt * 12));
     } else if (!isGrounded) {
       lastAirVelY = velY;
       target = 'Run';
@@ -1072,18 +1077,42 @@ export function createOldShatterhandCharacter() {
 
       if (mountBlend > 0.005) {
         const m = clamp(mountBlend, 0, 1);
+        const swing = clamp(mountSwing, 0, 1);
         const gallopLean = isMounted ? speedRatio * 0.2 : 0;
-        // Thighs go OUT around the horse barrel, DOWN toward the ground, slightly FORWARD
-        pointBoneToward(riderBones.leftUpLeg, riderBones.leftLeg, new THREE.Vector3(0.56, -0.74, 0.36), m);
-        pointBoneToward(riderBones.rightUpLeg, riderBones.rightLeg, new THREE.Vector3(-0.56, -0.74, 0.36), m);
 
-        // Shins hang straight DOWN into the stirrups (never pointing up!)
-        pointBoneToward(riderBones.leftLeg, riderBones.leftFoot, new THREE.Vector3(0.1, -0.97, -0.18), m);
-        pointBoneToward(riderBones.rightLeg, riderBones.rightFoot, new THREE.Vector3(-0.1, -0.97, -0.18), m);
+        // Left thigh stays lower & anchored toward the stirrup during mount swing
+        pointBoneToward(
+          riderBones.leftUpLeg,
+          riderBones.leftLeg,
+          new THREE.Vector3(0.56 - swing * 0.34, -0.74 - swing * 0.16, 0.36 - swing * 0.12),
+          m
+        );
+        // Right thigh swings wide OUT and UP over the horse's croup/cantle during mount/dismount
+        pointBoneToward(
+          riderBones.rightUpLeg,
+          riderBones.rightLeg,
+          new THREE.Vector3(-0.56 - swing * 0.38, -0.74 + swing * 0.72, 0.36 - swing * 0.56),
+          m
+        );
 
-        // Arms relax downward and forward holding the leather reins
-        pointBoneToward(riderBones.leftArm, riderBones.leftForeArm, new THREE.Vector3(0.18, -0.82, 0.54 + gallopLean), m);
-        pointBoneToward(riderBones.rightArm, riderBones.rightForeArm, new THREE.Vector3(-0.18, -0.82, 0.54 + gallopLean), m);
+        // Shins hang straight DOWN into the stirrups (right shin trails slightly while clearing the saddle)
+        pointBoneToward(
+          riderBones.leftLeg,
+          riderBones.leftFoot,
+          new THREE.Vector3(0.1, -0.97, -0.18),
+          m
+        );
+        pointBoneToward(
+          riderBones.rightLeg,
+          riderBones.rightFoot,
+          new THREE.Vector3(-0.1 - swing * 0.28, -0.97 + swing * 0.32, -0.18 - swing * 0.24),
+          m
+        );
+
+        // Hands reach forward to grip the saddle horn while swinging up, then relax on the reins
+        const reach = isMounted ? gallopLean : swing * 0.32;
+        pointBoneToward(riderBones.leftArm, riderBones.leftForeArm, new THREE.Vector3(0.18, -0.82 + swing * 0.2, 0.54 + reach), m);
+        pointBoneToward(riderBones.rightArm, riderBones.rightForeArm, new THREE.Vector3(-0.18, -0.82 + swing * 0.18, 0.54 + reach), m);
         pointBoneToward(riderBones.leftForeArm, riderBones.leftHand, new THREE.Vector3(-0.14, -0.18, 0.97), m);
         pointBoneToward(riderBones.rightForeArm, riderBones.rightHand, new THREE.Vector3(0.14, -0.18, 0.97), m);
       } else if (kickBlend > 0.005) {

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=35';
+import { createOldShatterhandCharacter } from './character.js?v=36';
 import { createWesternTown } from './town.js?v=34';
 import { setTextureAnisotropy } from './textures.js?v=34';
-import { createHorse, HORSE_PRESETS } from './horse.js?v=35';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=36';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -137,9 +137,10 @@ let activeHorse = null;
 let mountTimer = 0;
 let kickTriggeredWake = false;
 const KICK_DURATION = 0.48;
-const MOUNT_DURATION = 0.52;
-const DISMOUNT_DURATION = 0.46;
+const MOUNT_DURATION = 0.88;
+const DISMOUNT_DURATION = 0.68;
 const mountStartPos = new THREE.Vector3();
+const mountSidePos = new THREE.Vector3();
 const mountEndPos = new THREE.Vector3();
 let horseSpeed = 0;
 let horseVelY = 0;
@@ -176,6 +177,8 @@ function tryToggleMount() {
     } else {
       mountState = 'mounting';
       mountStartPos.copy(playerPos);
+      activeHorse.getMountSidePosition(-1, mountSidePos);
+      mountSidePos.y = town.getTerrainHeight(mountSidePos.x, mountSidePos.z);
       activeHorse.getSeatWorldPosition(mountEndPos);
     }
   } else if (mountState === 'mounted' && horseGrounded) {
@@ -490,51 +493,112 @@ function animate() {
       mountState = 'mounting';
       mountTimer = 0;
       mountStartPos.copy(playerPos);
+      activeHorse.getMountSidePosition(-1, mountSidePos);
+      mountSidePos.y = town.getTerrainHeight(mountSidePos.x, mountSidePos.z);
       activeHorse.getSeatWorldPosition(mountEndPos);
     }
   } else if (mountState === 'mounting' && activeHorse) {
     mountTimer += dt;
     const t = Math.min(1, mountTimer / MOUNT_DURATION);
-    const smoothT = t * t * (3 - 2 * t);
     activeHorse.getSeatWorldPosition(mountEndPos);
 
-    // Parabolic swing-up arc into the saddle
-    playerPos.lerpVectors(mountStartPos, mountEndPos, smoothT);
-    playerPos.y += Math.sin(t * Math.PI) * 0.58;
-    playerFacing = lerpAngle(playerFacing, activeHorse.facing, Math.min(1, dt * 10));
+    let mountPhase = 0;
+    let swingLeg = 0;
 
+    if (t < 0.28) {
+      // Phase 1: step neatly to the left stirrup spot & crouch slightly to push off
+      const u = t / 0.28;
+      const easeU = u * u * (3 - 2 * u);
+      playerPos.lerpVectors(mountStartPos, mountSidePos, easeU);
+      playerPos.y -= Math.sin(u * Math.PI) * 0.08;
+      // Face inward toward the horse's saddle
+      const faceSaddle = Math.atan2(
+        mountEndPos.x - playerPos.x,
+        mountEndPos.z - playerPos.z
+      );
+      playerFacing = lerpAngle(playerFacing, faceSaddle, Math.min(1, dt * 12));
+      mountPhase = easeU * 0.16;
+      swingLeg = 0;
+    } else if (t < 0.72) {
+      // Phase 2: push off the stirrup & swing right leg wide and high over the cantle
+      const u = (t - 0.28) / 0.44;
+      const easeOut = 1 - Math.pow(1 - u, 3);
+      playerPos.lerpVectors(mountSidePos, mountEndPos, easeOut * 0.86);
+      playerPos.y = THREE.MathUtils.lerp(mountSidePos.y, mountEndPos.y, easeOut) + Math.sin(u * Math.PI) * 0.34;
+      const sideFacing = Math.atan2(
+        mountEndPos.x - mountSidePos.x,
+        mountEndPos.z - mountSidePos.z
+      );
+      playerFacing = lerpAngle(playerFacing, activeHorse.facing, u * 0.75);
+      if (u < 0.25) {
+        playerFacing = lerpAngle(playerFacing, sideFacing, Math.min(1, dt * 8));
+      }
+      mountPhase = 0.16 + easeOut * 0.68;
+      swingLeg = Math.sin(u * Math.PI);
+    } else {
+      // Phase 3: settle softly into the leather saddle seat & face forward
+      const u = (t - 0.72) / 0.28;
+      const easeInOut = u * u * (3 - 2 * u);
+      playerPos.lerpVectors(mountSidePos, mountEndPos, 0.86 + easeInOut * 0.14);
+      playerPos.y = mountEndPos.y + (1 - easeInOut) * 0.16;
+      playerFacing = lerpAngle(playerFacing, activeHorse.facing, Math.min(1, dt * 14));
+      mountPhase = 0.84 + easeInOut * 0.16;
+      swingLeg = (1 - easeInOut) * 0.2;
+    }
+
+    const groundAtPlayer = town.getTerrainHeight(playerPos.x, playerPos.z);
     playerChar.root.position.copy(playerPos);
     playerChar.root.rotation.y = playerFacing;
-    playerChar.setShadowHeightOffset(0.8);
-    playerChar.updateAnimation(dt, 0, true, 0, false, smoothT);
+    playerChar.setShadowHeightOffset(Math.max(0, playerPos.y - groundAtPlayer));
+    playerChar.updateAnimation(dt, 0, true, 0, false, mountPhase, 0, swingLeg);
 
     if (t >= 1) {
       mountState = 'mounted';
       horseSpeed = 0;
       horseVelY = 0;
       horseGrounded = true;
+      activeHorse.triggerSeatBounce();
+      spawnDust(activeHorse.root.position.x, groundAtPlayer, activeHorse.root.position.z);
     }
   } else if (mountState === 'dismounting' && activeHorse) {
     mountTimer += dt;
     const t = Math.min(1, mountTimer / DISMOUNT_DURATION);
-    const smoothT = t * t * (3 - 2 * t);
     activeHorse.getSeatWorldPosition(mountStartPos);
 
-    // Parabolic swing-down arc onto the left side of the horse
-    playerPos.lerpVectors(mountStartPos, mountEndPos, smoothT);
-    playerPos.y += Math.sin(t * Math.PI) * 0.42;
+    let mountPhase = 1;
+    let swingLeg = 0;
+    if (t < 0.52) {
+      // Swing right leg back over the cantle & lift slightly off the seat
+      const u = t / 0.52;
+      const easeU = u * u * (3 - 2 * u);
+      playerPos.lerpVectors(mountStartPos, mountEndPos, easeU * 0.55);
+      playerPos.y = THREE.MathUtils.lerp(mountStartPos.y, mountEndPos.y, easeU * 0.35) + Math.sin(u * Math.PI) * 0.28;
+      mountPhase = 1 - easeU * 0.45;
+      swingLeg = Math.sin(u * Math.PI);
+    } else {
+      // Step gently down onto the left side of the horse
+      const u = (t - 0.52) / 0.48;
+      const easeU = u * u * (3 - 2 * u);
+      playerPos.lerpVectors(mountStartPos, mountEndPos, 0.55 + easeU * 0.45);
+      playerPos.y = THREE.MathUtils.lerp(mountStartPos.y, mountEndPos.y, 0.35 + easeU * 0.65);
+      mountPhase = 0.55 * (1 - easeU);
+      swingLeg = 0;
+    }
+
     playerFacing = lerpAngle(playerFacing, activeHorse.facing, Math.min(1, dt * 10));
 
     playerChar.root.position.copy(playerPos);
     playerChar.root.rotation.y = playerFacing;
     playerChar.setShadowHeightOffset(Math.max(0, playerPos.y - mountEndPos.y));
-    playerChar.updateAnimation(dt, 0, true, 0, false, 1 - smoothT);
+    playerChar.updateAnimation(dt, 0, true, 0, false, mountPhase, 0, swingLeg);
 
     if (t >= 1) {
       mountState = 'foot';
       playerPos.copy(mountEndPos);
       isGrounded = true;
       playerVelY = 0;
+      activeHorse.triggerSeatBounce();
+      spawnDust(mountEndPos.x, mountEndPos.y, mountEndPos.z);
       activeHorse = null;
     }
   } else if (mountState === 'mounted' && activeHorse) {

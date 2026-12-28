@@ -454,7 +454,7 @@ export function createHorse(preset, x, z, rotY = 0) {
   root.name = `Horse_${preset.id}`;
   root.position.set(x, 0, z);
   root.rotation.y = rotY;
-  root.scale.setScalar(preset.scale || 1.0);
+  root.scale.setScalar((preset.scale || 1.0) * 0.84);
 
   // Ground contact shadow
   const shadowGeo = new THREE.CircleGeometry(1.0, 24);
@@ -593,6 +593,8 @@ export function createHorse(preset, x, z, rotY = 0) {
   let wakeTimer = 0;
   const WAKE_DURATION = 0.85;
   let kickJoltTimer = 0;
+  let seatBounceTimer = 0;
+  const SEAT_BOUNCE_DURATION = 0.34;
   const restSide = Math.random() < 0.5 ? 1 : -1;
   const SLEEP_LEG_TIME = 0.45; // folded-leg phase inside Horse.glb clip
 
@@ -727,6 +729,9 @@ export function createHorse(preset, x, z, rotY = 0) {
     if (kickJoltTimer > 0) {
       kickJoltTimer = Math.max(0, kickJoltTimer - dt);
     }
+    if (seatBounceTimer > 0) {
+      seatBounceTimer = Math.max(0, seatBounceTimer - dt);
+    }
 
     // Update floating "Zzz" sprites while sleeping
     const showZzz = sleepState === 'sleeping' && sleepBlend > 0.4;
@@ -790,6 +795,12 @@ export function createHorse(preset, x, z, rotY = 0) {
 
     // Subtle startle jolt when gently kicked awake
     const joltAmt = kickJoltTimer > 0 ? Math.sin((kickJoltTimer / 0.28) * Math.PI) : 0;
+    // Subtle suspension dip when rider settles into the saddle
+    const bounceAmt =
+      seatBounceTimer > 0
+        ? Math.sin((1 - seatBounceTimer / SEAT_BOUNCE_DURATION) * Math.PI) *
+          Math.exp(-(1 - seatBounceTimer / SEAT_BOUNCE_DURATION) * 2.2)
+        : 0;
 
     if (sleepBlend > 0.02) {
       // Sitting / sleeping pose: belly lowered to sand, gentle resting tilt, slow deep breath
@@ -825,9 +836,9 @@ export function createHorse(preset, x, z, rotY = 0) {
       } else {
         modelPivot.rotation.x = lerp(modelPivot.rotation.x, 0, Math.min(1, dt * 2.8));
         modelPivot.rotation.z = lerp(modelPivot.rotation.z, Math.sin(idleTime * 0.7 + idlePhaseOffset) * 0.015, blend);
-        modelPivot.position.y = lerp(modelPivot.position.y, 0, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, -bounceAmt * 0.14, Math.min(1, dt * 16));
       }
-      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0 + breath * 0.01, blend);
+      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0 + breath * 0.01 - bounceAmt * 0.035, blend);
     } else {
       const freq = speedRatio < 0.52 ? 5.5 : 10.2;
       modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0, blend);
@@ -870,6 +881,10 @@ export function createHorse(preset, x, z, rotY = 0) {
     zzzGroup.visible = false;
   }
 
+  function triggerSeatBounce() {
+    seatBounceTimer = SEAT_BOUNCE_DURATION;
+  }
+
   const api = {
     id: preset.id,
     name: preset.name,
@@ -899,6 +914,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       return sleepBlend;
     },
     wakeUp,
+    triggerSeatBounce,
     updateAnimation,
     updateIdleAI,
     setShadowHeightOffset(heightAboveGround) {
@@ -912,7 +928,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       return seatAnchor.getWorldPosition(out);
     },
     getMountSidePosition(side = -1, out = new THREE.Vector3()) {
-      const localOffset = new THREE.Vector3(side * 1.45, 0, -0.05);
+      const localOffset = new THREE.Vector3(side * 1.24, 0, -0.04);
       localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), facing);
       out.set(root.position.x + localOffset.x, root.position.y, root.position.z + localOffset.z);
       return out;
