@@ -977,63 +977,187 @@ export function createCanvasFabricPBR(baseHex = '#e6d4b3', seed = 701, repeatX =
   });
 }
 
-// --- 10. Stratified Desert Rock / Mesa PBR ---
+// --- 10. Stratified Desert Rock / Mesa PBR (512x512 with AO, strata, fissures & grit) ---
 export function createDesertRockPBR(baseHex = '#b16d47', seed = 801, repeatX = 2, repeatY = 2) {
-  const size = 256;
+  const size = 512;
   const colorCanvas = makeCanvas(size, size);
   const heightCanvas = makeCanvas(size, size);
   const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
   const cCtx = colorCanvas.getContext('2d');
   const hCtx = heightCanvas.getContext('2d');
   const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
   const rand = mulberry32(seed);
 
   const base = new THREE.Color(baseHex);
-  const r0 = Math.round(base.r * 255);
-  const g0 = Math.round(base.g * 255);
-  const b0 = Math.round(base.b * 255);
+  const r0 = base.r * 255;
+  const g0 = base.g * 255;
+  const b0 = base.b * 255;
 
-  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
-  cCtx.fillRect(0, 0, size, size);
-  hCtx.fillStyle = '#808080';
-  hCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#ebebeb';
-  rCtx.fillRect(0, 0, size, size);
+  const clamp255 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 
-  // Horizontal sedimentary rock strata
-  let y = 0;
-  while (y < size) {
-    const bh = 6 + rand() * 18;
-    const shift = Math.floor((rand() - 0.5) * 44);
-    cCtx.fillStyle = `rgb(${Math.max(0, Math.min(255, r0 + shift))},${Math.max(0, Math.min(255, g0 + Math.floor(shift * 0.75)))},${Math.max(0, Math.min(255, b0 + Math.floor(shift * 0.6)))})`;
-    cCtx.fillRect(0, y, size, bh);
-
-    const hv = 85 + Math.floor(rand() * 120);
-    hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
-    hCtx.fillRect(0, y, size, bh);
-
-    const rv = 205 + Math.floor(rand() * 45);
-    rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
-    rCtx.fillRect(0, y, size, bh);
-    y += bh;
+  // Build deterministic wavy sedimentary strata profile (tileable in Y & X)
+  const bandCount = 34;
+  const strata = [];
+  for (let i = 0; i < bandCount; i++) {
+    strata.push({
+      shiftR: (rand() - 0.48) * 58,
+      shiftG: (rand() - 0.5) * 38,
+      shiftB: (rand() - 0.52) * 28,
+      height: 0.25 + rand() * 0.72,
+      rough: 0.78 + rand() * 0.2,
+      phase1: rand() * Math.PI * 2,
+      phase2: rand() * Math.PI * 2,
+      freq: 1 + Math.floor(rand() * 3),
+    });
   }
 
-  // Rock crevices & speckles
-  for (let i = 0; i < 1800; i++) {
-    const px = rand() * size;
-    const py = rand() * size;
-    const s = 1 + rand() * 2.5;
-    cCtx.fillStyle = rand() > 0.5 ? 'rgba(255,220,185,0.08)' : 'rgba(40,20,10,0.14)';
-    cCtx.fillRect(px, py, s, s);
-    hCtx.fillStyle = rand() > 0.5 ? 'rgba(235,235,235,0.32)' : 'rgba(35,35,35,0.4)';
-    hCtx.fillRect(px, py, s, s);
+  // Pixel-level seamless strata + vertical erosion + mineral grain
+  const cImg = cCtx.createImageData(size, size);
+  const hImg = hCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const aImg = aCtx.createImageData(size, size);
+  const cd = cImg.data;
+  const hd = hImg.data;
+  const rd = rImg.data;
+  const ad = aImg.data;
+
+  // Vertical fracture column offsets (tileable horizontally)
+  const crackCount = 14;
+  const cracks = [];
+  for (let i = 0; i < crackCount; i++) {
+    cracks.push({
+      u: rand(),
+      width: 0.004 + rand() * 0.011,
+      depth: 0.45 + rand() * 0.55,
+      wobbleAmp: 0.006 + rand() * 0.012,
+      wobbleFreq: 2 + Math.floor(rand() * 4),
+      phase: rand() * Math.PI * 2,
+    });
+  }
+
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    const vTau = v * Math.PI * 2;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const uTau = u * Math.PI * 2;
+
+      // Smooth seamless wave warp for sedimentary beds
+      const warp =
+        Math.sin(uTau * 2 + seed * 0.13) * 0.014 +
+        Math.sin(uTau * 5 - 1.1 + seed * 0.07) * 0.006 +
+        Math.cos(uTau * 9 + vTau) * 0.0025;
+
+      const warpedV = ((v + warp) % 1 + 1) % 1;
+      const bandPos = warpedV * bandCount;
+      const bi0 = Math.floor(bandPos) % bandCount;
+      const bi1 = (bi0 + 1) % bandCount;
+      const bf = bandPos - Math.floor(bandPos);
+      // Crisp ledge transition between rock layers
+      const ledge = bf * bf * (3 - 2 * bf);
+
+      const s0 = strata[bi0];
+      const s1 = strata[bi1];
+
+      let h = s0.height * (1 - ledge) + s1.height * ledge;
+      let sr = s0.shiftR * (1 - ledge) + s1.shiftR * ledge;
+      let sg = s0.shiftG * (1 - ledge) + s1.shiftG * ledge;
+      let sb = s0.shiftB * (1 - ledge) + s1.shiftB * ledge;
+      let rough = s0.rough * (1 - ledge) + s1.rough * ledge;
+      let ao = 0.72 + 0.28 * h;
+
+      // Horizontal crevice seam between hard & soft rock beds
+      const seam = Math.exp(-Math.pow((bf - 0.5) / 0.12, 2)) * Math.abs(s0.height - s1.height);
+      const seamCrevice = Math.min(1, seam * 1.45);
+      h *= 1 - seamCrevice * 0.35;
+      ao *= 1 - seamCrevice * 0.42;
+
+      // Broad tonal variation across rock face (sun-baked patches vs iron-oxide desert varnish)
+      const patch =
+        0.5 +
+        0.28 * Math.sin(uTau * 2 + Math.cos(vTau * 2) * 1.2 + seed) +
+        0.22 * Math.cos(uTau * 3 - vTau * 3 + seed * 0.5);
+      const varnish = Math.max(0, patch - 0.58) * 0.8;
+
+      // Vertical erosion gullies / cliff fractures
+      let crackFactor = 0;
+      for (let c = 0; c < crackCount; c++) {
+        const cr = cracks[c];
+        const cu = cr.u + Math.sin(vTau * cr.wobbleFreq + cr.phase) * cr.wobbleAmp;
+        let du = Math.abs(u - cu);
+        if (du > 0.5) du = 1 - du;
+        if (du < cr.width * 2.5) {
+          const cf = Math.exp(-Math.pow(du / cr.width, 2)) * cr.depth;
+          crackFactor = Math.max(crackFactor, cf);
+        }
+      }
+      if (crackFactor > 0.01) {
+        h *= 1 - crackFactor * 0.65;
+        ao *= 1 - crackFactor * 0.62;
+        rough = Math.min(1, rough + crackFactor * 0.14);
+      }
+
+      // Fine sandstone grit noise
+      const nHash = Math.sin(px * 12.9898 + py * 78.233 + seed * 19.1) * 43758.5453;
+      const grit = (nHash - Math.floor(nHash)) - 0.5;
+      h = Math.max(0, Math.min(1, h + grit * 0.14));
+      rough = Math.max(0.55, Math.min(1, rough + grit * 0.1));
+
+      const darken = (1 - crackFactor * 0.42) * (1 - varnish * 0.24) * (1 - seamCrevice * 0.22);
+      const rCol = (r0 + sr + grit * 26) * darken;
+      const gCol = (g0 + sg + grit * 20) * darken * (1 - varnish * 0.08);
+      const bCol = (b0 + sb + grit * 16) * darken;
+
+      const idx = (py * size + px) * 4;
+      cd[idx] = clamp255(rCol);
+      cd[idx + 1] = clamp255(gCol);
+      cd[idx + 2] = clamp255(bCol);
+      cd[idx + 3] = 255;
+
+      const hv = clamp255(h * 255);
+      hd[idx] = hv;
+      hd[idx + 1] = hv;
+      hd[idx + 2] = hv;
+      hd[idx + 3] = 255;
+
+      const rv = clamp255(rough * 255);
+      rd[idx] = rv;
+      rd[idx + 1] = rv;
+      rd[idx + 2] = rv;
+      rd[idx + 3] = 255;
+
+      const av = clamp255(Math.max(0, Math.min(1, ao)) * 255);
+      ad[idx] = av;
+      ad[idx + 1] = av;
+      ad[idx + 2] = av;
+      ad[idx + 3] = 255;
+    }
+  }
+
+  cCtx.putImageData(cImg, 0, 0);
+  hCtx.putImageData(hImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  aCtx.putImageData(aImg, 0, 0);
+
+  // Add subtle darker water-runoff streaks down cliff walls
+  for (let i = 0; i < 42; i++) {
+    const sx = rand() * size;
+    const sw = 2 + rand() * 8;
+    const grad = cCtx.createLinearGradient(sx, 0, sx, size * (0.4 + rand() * 0.55));
+    grad.addColorStop(0, `rgba(42, 22, 14, ${0.08 + rand() * 0.14})`);
+    grad.addColorStop(1, 'rgba(42, 22, 14, 0)');
+    cCtx.fillStyle = grad;
+    cCtx.fillRect(sx - sw / 2, 0, sw, size);
   }
 
   return makePBRSet({
     colorCanvas,
     heightCanvas,
     roughCanvas,
-    normalStrength: 3.6,
+    aoCanvas,
+    normalStrength: 4.8,
     repeatX,
     repeatY,
   });

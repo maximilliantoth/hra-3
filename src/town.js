@@ -11,7 +11,7 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=35';
+} from './textures.js?v=36';
 import { createClothSimulation } from './cloth.js?v=34';
 
 function makePBRMaterial(pbr, extra = {}) {
@@ -835,30 +835,150 @@ export function createWesternTown() {
   crossRoad.receiveShadow = true;
   group.add(crossRoad);
 
-  // --- 2. Distant Red-Rock Mesas & Buttes (iconic Western horizon!) ---
-  const mesaMat = makePBRMaterial(createDesertRockPBR('#b16d47', 801, 3, 2), {
-    normalScale: new THREE.Vector2(1.1, 1.1),
-  });
+  // --- 2. Realistic Sculpted Red-Rock Mesas, Buttes & Distant Canyon Ridges ---
+  const mesaMats = [
+    makePBRMaterial(createDesertRockPBR('#b36841', 801, 3, 2), {
+      normalScale: new THREE.Vector2(1.45, 1.45),
+      aoMapIntensity: 0.9,
+      vertexColors: true,
+      roughness: 0.95,
+    }),
+    makePBRMaterial(createDesertRockPBR('#a25b39', 805, 4, 2), {
+      normalScale: new THREE.Vector2(1.5, 1.5),
+      aoMapIntensity: 0.92,
+      vertexColors: true,
+      roughness: 0.96,
+    }),
+    makePBRMaterial(createDesertRockPBR('#c17d52', 809, 3, 3), {
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      aoMapIntensity: 0.85,
+      vertexColors: true,
+      roughness: 0.94,
+    }),
+  ];
+
+  function buildRealisticMesa(m, seed, mat, isPeak = false) {
+    const radSegs = 40;
+    const hSegs = 18;
+    const geo = new THREE.CylinderGeometry(m.rTop, m.rBot, m.h, radSegs, hSegs, false);
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    const colors = new Float32Array(pos.count * 3);
+
+    const colSand = new THREE.Color(0xd2ad84);
+    const colCliff = new THREE.Color(0xf2e4d6);
+    const colBandDark = new THREE.Color(0x9e7a66);
+    const colCap = new THREE.Color(0xc8a484);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // t = 0 at base, t = 1 at plateau top
+      const t = THREE.MathUtils.clamp((y + m.h / 2) / m.h, 0, 1);
+      const r = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+
+      // Multi-frequency angular silhouette for craggy ridges & erosion gullies
+      const ridge1 = Math.sin(ang * 3 + seed * 1.1) * 0.14;
+      const ridge2 = Math.cos(ang * 5 - seed * 0.7) * 0.085;
+      const ridge3 = Math.sin(ang * 9 + seed * 2.3 + t * 2.4) * 0.048;
+      const gully = -Math.pow(Math.abs(Math.sin(ang * 7 + seed * 0.4 + Math.sin(t * 4) * 0.2)), 5) * 0.12 * (1 - t * 0.35);
+      const crag = 1 + ridge1 + ridge2 + ridge3 + gully;
+
+      // Iconic Western cliff profile: wide sloping talus apron -> stepped cliff -> sheer caprock
+      let profile = 1.0;
+      if (!isPeak) {
+        if (t < 0.34) {
+          // Broad sloping scree / talus fan at bottom
+          const f = t / 0.34;
+          profile = 1.18 - f * 0.34;
+        } else if (t < 0.72) {
+          // Stepped sedimentary ledges
+          const f = (t - 0.34) / 0.38;
+          const step = Math.sin(f * Math.PI * 6) * 0.032;
+          profile = 0.84 - f * 0.18 + step;
+        } else {
+          // Steep sheer upper caprock rim
+          const f = (t - 0.72) / 0.28;
+          profile = 0.66 - f * 0.08;
+        }
+      } else {
+        // Distant jagged mountain peak silhouette
+        const taper = Math.pow(1 - t, 0.72);
+        const step = Math.sin(t * Math.PI * 7 + ang * 2) * 0.045;
+        profile = 0.28 + taper * 0.92 + step;
+      }
+
+      const scaleR = crag * profile;
+      const nx = x * scaleR;
+      const nz = z * scaleR;
+
+      // Weathered undulating plateau top / craggy ridge peak
+      let ny = y;
+      if (t > 0.94 && r < m.rTop * 0.99) {
+        const edgeFade = THREE.MathUtils.clamp(r / Math.max(0.1, m.rTop), 0, 1);
+        const bump =
+          (Math.sin(x * 0.18 + seed) * Math.cos(z * 0.16 - seed * 0.5) * 1.4 +
+            Math.sin((x + z) * 0.32) * 0.65) *
+          (isPeak ? 2.6 : 1.0);
+        ny += bump * (isPeak ? 1.2 - edgeFade * 0.4 : 0.45 + 0.55 * edgeFade);
+        if (isPeak && edgeFade < 0.45) {
+          ny += (0.45 - edgeFade) * m.h * 0.28;
+        }
+      }
+
+      pos.setXYZ(i, nx, ny, nz);
+
+      // Clean cylindrical UV mapping scaled to rock perimeter & height (avoids stretched streaks)
+      const uVal = (ang / (Math.PI * 2) + 0.5) * 2.5;
+      const vVal = t * (m.h / 28);
+      uv.setXY(i, uVal, vVal);
+
+      // Height-based vertex coloring multiplied by PBR rock texture
+      if (t < 0.22) {
+        tmpCol.copy(colSand).lerp(colCliff, t / 0.22);
+      } else if (t < 0.85) {
+        const band = 0.5 + 0.5 * Math.sin(t * Math.PI * 10 + seed * 0.9);
+        tmpCol.copy(colCliff).lerp(colBandDark, band * 0.38);
+      } else {
+        tmpCol.copy(colCliff).lerp(colCap, (t - 0.85) / 0.15);
+      }
+      // Subtle ambient darkening inside vertical erosion gullies
+      const aoTint = THREE.MathUtils.clamp(1 + gully * 1.9, 0.72, 1.0);
+      colors[i * 3] = tmpCol.r * aoTint;
+      colors[i * 3 + 1] = tmpCol.g * aoTint;
+      colors[i * 3 + 2] = tmpCol.b * aoTint;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // Copy UV to uv1 so Three.js PBR aoMap samples properly
+    geo.setAttribute('uv1', new THREE.BufferAttribute(uv.array.slice(), 2));
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(m.x, m.h / 2 - 3.2, m.z);
+    mesh.rotation.y = seed * 0.7;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   const mesaConfigs = [
-    { x: -135, z: -140, rTop: 22, rBot: 42, h: 36 },
-    { x: -62, z: -175, rTop: 34, rBot: 58, h: 48 },
-    { x: 48, z: -185, rTop: 26, rBot: 48, h: 40 },
-    { x: 145, z: -120, rTop: 28, rBot: 52, h: 44 },
-    { x: 170, z: 35, rTop: 32, rBot: 56, h: 38 },
-    { x: 120, z: 165, rTop: 24, rBot: 48, h: 32 },
-    { x: -145, z: 125, rTop: 30, rBot: 54, h: 34 },
-    { x: -165, z: -10, rTop: 22, rBot: 44, h: 30 },
+    { x: -135, z: -140, rTop: 22, rBot: 46, h: 42 },
+    { x: -62, z: -175, rTop: 34, rBot: 62, h: 56 },
+    { x: 48, z: -185, rTop: 26, rBot: 52, h: 48 },
+    { x: 145, z: -120, rTop: 28, rBot: 56, h: 52 },
+    { x: 170, z: 35, rTop: 32, rBot: 60, h: 44 },
+    { x: 120, z: 165, rTop: 24, rBot: 52, h: 38 },
+    { x: -145, z: 125, rTop: 30, rBot: 58, h: 40 },
+    { x: -165, z: -10, rTop: 22, rBot: 48, h: 36 },
   ];
   mesaConfigs.forEach((m, i) => {
-    const mesa = new THREE.Mesh(
-      new THREE.CylinderGeometry(m.rTop, m.rBot, m.h, 8),
-      mesaMat
-    );
-    mesa.position.set(m.x, m.h / 2 - 2, m.z);
-    mesa.rotation.y = i * 0.7;
-    mesa.receiveShadow = true;
+    const mesa = buildRealisticMesa(m, i + 1, mesaMats[i % mesaMats.length], false);
     group.add(mesa);
-    const r = m.rBot * 0.86;
+    const r = m.rBot * 0.88;
     colliders.push({
       minX: m.x - r,
       maxX: m.x + r,
@@ -866,6 +986,23 @@ export function createWesternTown() {
       maxZ: m.z + r,
       maxY: m.h,
     });
+  });
+
+  // Outer distant mountain range ring for layered desert horizon depth
+  const peakConfigs = [
+    { x: -210, z: -200, rTop: 14, rBot: 68, h: 82 },
+    { x: -105, z: -245, rTop: 18, rBot: 74, h: 92 },
+    { x: 5, z: -255, rTop: 16, rBot: 78, h: 78 },
+    { x: 125, z: -235, rTop: 15, rBot: 70, h: 88 },
+    { x: 230, z: -145, rTop: 20, rBot: 76, h: 74 },
+    { x: 245, z: 10, rTop: 18, rBot: 66, h: 68 },
+    { x: 215, z: 170, rTop: 14, rBot: 72, h: 76 },
+    { x: -215, z: 185, rTop: 16, rBot: 74, h: 72 },
+    { x: -245, z: 45, rTop: 18, rBot: 68, h: 80 },
+  ];
+  peakConfigs.forEach((m, i) => {
+    const peak = buildRealisticMesa(m, i + 21, mesaMats[(i + 1) % mesaMats.length], true);
+    group.add(peak);
   });
 
   // --- 3. The Saloon + 5 Distinct 3-Story Western Houses ---
