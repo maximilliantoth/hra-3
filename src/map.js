@@ -196,6 +196,26 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
       bCtx.restore();
     });
 
+    // 2b. Small winding streams flowing across the green plain into the border river
+    if (mapData.streams && mapData.streams.length > 0) {
+      bCtx.save();
+      bCtx.lineCap = 'round';
+      bCtx.lineJoin = 'round';
+      bCtx.strokeStyle = 'rgba(56, 134, 158, 0.82)';
+      bCtx.lineWidth = 2.4;
+      mapData.streams.forEach((pts) => {
+        if (pts.length < 2) return;
+        bCtx.beginPath();
+        pts.forEach(([sx, sz], i) => {
+          const pt = worldToBase(sx, sz);
+          if (i === 0) bCtx.moveTo(pt.u, pt.v);
+          else bCtx.lineTo(pt.u, pt.v);
+        });
+        bCtx.stroke();
+      });
+      bCtx.restore();
+    }
+
     // 3. Curved dirt trails radiating to landmarks
     bCtx.save();
     bCtx.lineCap = 'round';

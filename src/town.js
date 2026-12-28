@@ -1253,7 +1253,63 @@ export function createWesternTown() {
     return THREE.MathUtils.clamp(base + edgeNoise * base * 0.85, 0, 1);
   }
 
-  function sampleTerrainY(wx, wz) {
+  // 3 small meandering brooks winding across the green plain from the gray mountains into the big border river
+  function evalStreamPoint(streamDef, t) {
+    const x = THREE.MathUtils.lerp(streamDef.x0, streamDef.x1, t) +
+      Math.sin(t * Math.PI * streamDef.freq + streamDef.phase) * streamDef.ampX +
+      Math.sin(t * Math.PI * 2.0) * (streamDef.bowX || 0);
+    const z = THREE.MathUtils.lerp(streamDef.z0, streamDef.z1, t) +
+      Math.cos(t * Math.PI * streamDef.freq + streamDef.phase) * streamDef.ampZ +
+      Math.sin(t * Math.PI) * (streamDef.bowZ || 0);
+    return { x, z };
+  }
+
+  const STREAM_DEFS = [
+    { x0: -210, z0: -435, x1: -535, z1: 375, ampX: 48, ampZ: 18, bowX: -120, bowZ: 0, freq: 3.4, phase: 0.4, halfW: 6.5 },
+    { x0: 145, z0: -440, x1: 540, z1: 390, ampX: 44, ampZ: 20, bowX: 115, bowZ: 0, freq: 3.1, phase: 1.7, halfW: 6.2 },
+    { x0: -40, z0: -490, x1: -10, z1: -870, ampX: 62, ampZ: 12, bowX: 90, bowZ: 0, freq: 2.8, phase: 0.9, halfW: 5.5 },
+  ];
+
+  // Pre-sample polylines for fast distance & carving queries
+  const STREAM_SAMPLES = 56;
+  const streamPolylines = STREAM_DEFS.map((def) => {
+    const pts = [];
+    for (let i = 0; i <= STREAM_SAMPLES; i++) {
+      const p = evalStreamPoint(def, i / STREAM_SAMPLES);
+      pts.push([p.x, p.z]);
+    }
+    return { def, pts };
+  });
+
+  function getStreamInfo(wx, wz) {
+    let minNorm = 999;
+    let bestHalfW = 6;
+    for (let s = 0; s < streamPolylines.length; s++) {
+      const { def, pts } = streamPolylines[s];
+      // Fast bbox skip
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i][0];
+        const az = pts[i][1];
+        const bx = pts[i + 1][0];
+        const bz = pts[i + 1][1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const lenSq = dx * dx + dz * dz || 1;
+        const t = THREE.MathUtils.clamp(((wx - ax) * dx + (wz - az) * dz) / lenSq, 0, 1);
+        const cx = ax + dx * t;
+        const cz = az + dz * t;
+        const d = Math.hypot(wx - cx, wz - cz);
+        const n = d / def.halfW;
+        if (n < minNorm) {
+          minNorm = n;
+          bestHalfW = def.halfW;
+        }
+      }
+    }
+    return { streamNorm: minNorm, halfW: bestHalfW };
+  }
+
+  function sampleTerrainBaseY(wx, wz) {
     const r = Math.hypot(wx, wz);
     const ang = Math.atan2(wz, wx);
     const ringRadius = getRingRadius(ang);
@@ -1268,13 +1324,21 @@ export function createWesternTown() {
       townBlend *
       insideFade;
 
-    // 1b. Sweeping gentle rolling meadow/outer hills beyond the mountains (kept above WATER_LEVEL)
+    // 1b. Sweeping rolling hills + smaller lively knolls across the green plain beyond the mountains
     const beyondFade = smoothstep(ringRadius + 28, ringRadius + 125, r);
+    const riverForHills = getRiverDistInfo(wx, wz);
+    const greenHillBoost = smoothstep(riverForHills.rCenterZ + 10, riverForHills.rCenterZ - 70, wz);
+    const smallKnolls =
+      (Math.sin(wx * 0.026 + wz * 0.018) * 3.2 +
+        Math.cos(wx * 0.041 - wz * 0.031) * 1.9 +
+        Math.sin(wx * 0.015 - wz * 0.027) * 3.6) *
+      greenHillBoost;
     const meadowH =
       (Math.sin(wx * 0.0085 + 0.4) * Math.cos(wz * 0.0075 - 0.2) * 4.2 +
         Math.sin((wx - wz) * 0.014) * 2.2 +
         Math.cos(wx * 0.022 + wz * 0.019) * 1.1 +
-        6.8) *
+        smallKnolls +
+        8.6) *
       beyondFade;
 
     // 2. Massive mountain ring (~355m from village on every side)
@@ -1305,11 +1369,28 @@ export function createWesternTown() {
     let h = duneH + meadowH + mtnH;
 
     // 4. Carve the big border river & large southern lake cleanly below WATER_LEVEL
-    const river = getRiverDistInfo(wx, wz);
-    if (river.waterNorm < 1.85) {
-      const bankCarve = 1 - smoothstep(0.55, 1.75, river.waterNorm);
-      const targetBed = river.lakeNorm < 1.05 ? -7.8 : -5.6;
+    if (riverForHills.waterNorm < 1.85) {
+      const bankCarve = 1 - smoothstep(0.55, 1.75, riverForHills.waterNorm);
+      const targetBed = riverForHills.lakeNorm < 1.05 ? -7.8 : -5.6;
       h = THREE.MathUtils.lerp(h, targetBed, bankCarve * bankCarve * (3 - 2 * bankCarve));
+    }
+
+    return h;
+  }
+
+  function sampleTerrainY(wx, wz) {
+    let h = sampleTerrainBaseY(wx, wz);
+
+    // 5. Gently carve shallow stream beds across the green plain (above the big river bed)
+    if (wz < 430) {
+      const river = getRiverDistInfo(wx, wz);
+      if (river.isNorthOfRiver && river.waterNorm > 1.05) {
+        const st = getStreamInfo(wx, wz);
+        if (st.streamNorm < 2.2) {
+          const carve = 1 - smoothstep(0.45, 2.0, st.streamNorm);
+          h -= carve * carve * 1.55;
+        }
+      }
     }
 
     return h;
@@ -1438,6 +1519,15 @@ export function createWesternTown() {
         const bedMix = smoothstep(WATER_LEVEL + 0.6, WATER_LEVEL - 2.6, y);
         tmpTerrainCol.lerp(colRiverBed, bedMix * 0.9);
       }
+    } else if (riverInfo.isNorthOfRiver && vz < 430) {
+      // Pebbly darker bed & mossy banks along the small meadow streams
+      const st = getStreamInfo(vx, vz);
+      if (st.streamNorm < 1.9) {
+        const stBank = 1 - smoothstep(0.8, 1.85, st.streamNorm);
+        tmpTerrainCol.lerp(colBankSand, stBank * 0.42);
+        const stBed = 1 - smoothstep(0.1, 1.0, st.streamNorm);
+        tmpTerrainCol.lerp(colRiverBed, stBed * 0.72);
+      }
     }
 
     terrainColors[i * 3] = tmpTerrainCol.r;
@@ -1483,6 +1573,65 @@ export function createWesternTown() {
   const worldWater = new THREE.Mesh(waterGeo, waterMat);
   worldWater.receiveShadow = true;
   group.add(worldWater);
+
+  // Shallow meandering water ribbons for the 3 small green-plain streams (1 merged draw call)
+  const streamRibbonParts = [];
+  streamPolylines.forEach(({ def, pts }) => {
+    const positions = [];
+    const indices = [];
+    const normals = [];
+    const halfSpan = def.halfW * 1.18;
+    let validCount = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [px, pz] = pts[i];
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      let tx = next[0] - prev[0];
+      let tz = next[1] - prev[1];
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+      const nx = -tz;
+      const nz = tx;
+
+      const baseH = sampleTerrainBaseY(px, pz);
+      const waterY = Math.max(WATER_LEVEL + 0.05, baseH - 0.55);
+
+      positions.push(px - nx * halfSpan, waterY, pz - nz * halfSpan);
+      positions.push(px + nx * halfSpan, waterY, pz + nz * halfSpan);
+      normals.push(0, 1, 0, 0, 1, 0);
+
+      if (i > 0) {
+        const a = (validCount - 1) * 2;
+        const b = a + 1;
+        const c = validCount * 2;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+      validCount++;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    g.setIndex(indices);
+    streamRibbonParts.push(g.toNonIndexed());
+    g.dispose();
+  });
+  const streamWaterGeo = mergeGeometries(streamRibbonParts, false);
+  streamRibbonParts.forEach((g) => g.dispose());
+  const streamWaterMat = new THREE.MeshPhysicalMaterial({
+    color: 0x3b8ca3,
+    roughness: 0.06,
+    metalness: 0.06,
+    reflectivity: 1.0,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+  });
+  const streamWaterMesh = new THREE.Mesh(streamWaterGeo, streamWaterMat);
+  streamWaterMesh.receiveShadow = true;
+  group.add(streamWaterMesh);
 
   // Main dusty gravel street running North-South (along Z)
   const roadPBR = createRoadGravelPBR();
@@ -2281,6 +2430,7 @@ export function createWesternTown() {
     getRiverDistInfo,
     getRingRadius,
     waterLevel: WATER_LEVEL,
+    streams: streamPolylines.map((s) => s.pts),
   };
   mapData.buildings.push({
     name: 'Drevený Kostolík',
@@ -2798,6 +2948,269 @@ export function createWesternTown() {
   valleyGrassMesh.instanceMatrix.needsUpdate = true;
   if (valleyGrassMesh.instanceColor) valleyGrassMesh.instanceColor.needsUpdate = true;
   group.add(valleyGrassMesh);
+
+  // 7c. Dense Tall Meadow Grass across the entire green plain (4800 tall clumps in 1 draw call)
+  const tallGrassParts = [];
+  for (let b = 0; b < 9; b++) {
+    const hBlade = 0.85 + (b % 3) * 0.28;
+    const g = new THREE.ConeGeometry(0.055, hBlade, 4).toNonIndexed();
+    g.translate(0, hBlade * 0.48, 0);
+    const yaw = (b / 9) * Math.PI * 2 + (b % 2) * 0.22;
+    const tilt = 0.2 + (b % 3) * 0.14;
+    g.rotateZ(tilt);
+    g.rotateY(yaw);
+    g.translate(Math.cos(yaw) * 0.08, 0, Math.sin(yaw) * 0.08);
+    tallGrassParts.push(g);
+  }
+  const tallGrassGeo = mergeGeometries(tallGrassParts, false);
+  tallGrassParts.forEach((g) => g.dispose());
+  const tallGrassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+  const tallGrassMax = 4800;
+  const tallGrassMesh = new THREE.InstancedMesh(tallGrassGeo, tallGrassMat, tallGrassMax);
+  tallGrassMesh.receiveShadow = true;
+  let tgCount = 0;
+  const tgCols = [
+    new THREE.Color(0x3f8f34),
+    new THREE.Color(0x5da438),
+    new THREE.Color(0x2f7529),
+    new THREE.Color(0x88a83e),
+  ];
+  for (let i = 0; i < 14000 && tgCount < tallGrassMax; i++) {
+    const vx = (iRand() - 0.5) * 1880;
+    const vz = -940 + iRand() * 1440;
+    const riverInfo = getRiverDistInfo(vx, vz);
+    if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.28) continue;
+    const gFactor = getValleyGrassFactor(vx, vz);
+    if (gFactor < 0.35) continue;
+    if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.25) continue;
+    const vy = sampleTerrainY(vx, vz);
+    if (vy > 30 || vy < WATER_LEVEL + 0.4) continue;
+    const slopeEst = Math.hypot(
+      sampleTerrainY(vx + 2.0, vz) - sampleTerrainY(vx - 2.0, vz),
+      sampleTerrainY(vx, vz + 2.0) - sampleTerrainY(vx, vz - 2.0)
+    ) / 4.0;
+    if (slopeEst > 0.48) continue;
+
+    const sc = 0.85 + iRand() * 1.1;
+    dummy.position.set(vx, vy - 0.04, vz);
+    dummy.rotation.set((iRand() - 0.5) * 0.16, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.16);
+    dummy.scale.set(sc * (0.9 + iRand() * 0.35), sc * (0.85 + iRand() * 0.65), sc * (0.9 + iRand() * 0.35));
+    dummy.updateMatrix();
+    tallGrassMesh.setMatrixAt(tgCount, dummy.matrix);
+    instColor.copy(tgCols[Math.floor(iRand() * tgCols.length)]);
+    instColor.offsetHSL((iRand() - 0.5) * 0.03, (iRand() - 0.5) * 0.06, (iRand() - 0.5) * 0.07);
+    tallGrassMesh.setColorAt(tgCount, instColor);
+    tgCount++;
+  }
+  tallGrassMesh.count = tgCount;
+  tallGrassMesh.instanceMatrix.needsUpdate = true;
+  if (tallGrassMesh.instanceColor) tallGrassMesh.instanceColor.needsUpdate = true;
+  group.add(tallGrassMesh);
+
+  // 7d. Lush Forests on the green plain: Alpine Conifers (900 trees) + Meadow Broadleaf Trees (420 trees)
+  function forestNoise(wx, wz) {
+    const n =
+      Math.sin(wx * 0.008 + wz * 0.006) * 0.5 +
+      Math.cos(wx * 0.017 - wz * 0.014) * 0.3 +
+      Math.sin(wx * 0.033 + wz * 0.029) * 0.2;
+    return (n + 1) * 0.5;
+  }
+
+  // Conifer trunk + 3-tier layered pine crown
+  const pineTrunkGeo = new THREE.CylinderGeometry(0.22, 0.42, 3.6, 6);
+  pineTrunkGeo.translate(0, 1.8, 0);
+  const pineCrownParts = [];
+  for (let tier = 0; tier < 3; tier++) {
+    const rad = 2.8 - tier * 0.62;
+    const hTier = 3.8 - tier * 0.35;
+    const g = new THREE.ConeGeometry(rad, hTier, 7).toNonIndexed();
+    g.rotateY(tier * 0.45);
+    g.translate(0, 4.1 + tier * 2.1, 0);
+    pineCrownParts.push(g);
+  }
+  const pineCrownGeo = mergeGeometries(pineCrownParts, false);
+  pineCrownParts.forEach((g) => g.dispose());
+
+  const treeTrunkMat = makePBRMaterial(createWoodPlankPBR('#5a4332', 871, true, 1, 1), {
+    normalScale: new THREE.Vector2(0.8, 0.8),
+  });
+  const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+
+  const pineMax = 900;
+  const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, treeTrunkMat, pineMax);
+  const pineCrowns = new THREE.InstancedMesh(pineCrownGeo, pineLeafMat, pineMax);
+  pineCrowns.castShadow = true;
+  pineCrowns.receiveShadow = true;
+  pineTrunks.receiveShadow = true;
+  let pineCount = 0;
+
+  for (let i = 0; i < 6500 && pineCount < pineMax; i++) {
+    const vx = (iRand() - 0.5) * 1840;
+    const vz = -930 + iRand() * 1410;
+    const riverInfo = getRiverDistInfo(vx, vz);
+    if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.38) continue;
+    const gFactor = getValleyGrassFactor(vx, vz);
+    if (gFactor < 0.45) continue;
+    // Leave narrow northern pass clear enough for easy horse riding
+    if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 11) continue;
+    if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.55) continue;
+    // Organic forest groves with sunny clearings
+    if (iRand() > forestNoise(vx, vz) * 0.95 + 0.12) continue;
+
+    const vy = sampleTerrainY(vx, vz);
+    if (vy > 32 || vy < WATER_LEVEL + 0.6) continue;
+    const slopeEst = Math.hypot(
+      sampleTerrainY(vx + 2.5, vz) - sampleTerrainY(vx - 2.5, vz),
+      sampleTerrainY(vx, vz + 2.5) - sampleTerrainY(vx, vz - 2.5)
+    ) / 5.0;
+    if (slopeEst > 0.46) continue;
+
+    const sc = 0.78 + iRand() * 0.92;
+    const ry = iRand() * Math.PI * 2;
+    const leanX = (iRand() - 0.5) * 0.06;
+    const leanZ = (iRand() - 0.5) * 0.06;
+    dummy.position.set(vx, vy - 0.2, vz);
+    dummy.rotation.set(leanX, ry, leanZ);
+    dummy.scale.set(sc * (0.9 + iRand() * 0.22), sc * (0.9 + iRand() * 0.35), sc * (0.9 + iRand() * 0.22));
+    dummy.updateMatrix();
+    pineTrunks.setMatrixAt(pineCount, dummy.matrix);
+    pineCrowns.setMatrixAt(pineCount, dummy.matrix);
+
+    instColor.setHSL(0.32 + (iRand() - 0.5) * 0.05, 0.38 + (iRand() - 0.5) * 0.1, 0.21 + (iRand() - 0.5) * 0.08);
+    pineCrowns.setColorAt(pineCount, instColor);
+
+    const cr = 0.5 * sc;
+    colliders.push({
+      minX: vx - cr,
+      maxX: vx + cr,
+      minZ: vz - cr,
+      maxZ: vz + cr,
+      maxY: vy + 7.5 * sc,
+    });
+    pineCount++;
+  }
+  pineTrunks.count = pineCount;
+  pineCrowns.count = pineCount;
+  pineTrunks.instanceMatrix.needsUpdate = true;
+  pineCrowns.instanceMatrix.needsUpdate = true;
+  if (pineCrowns.instanceColor) pineCrowns.instanceColor.needsUpdate = true;
+  group.add(pineTrunks, pineCrowns);
+
+  // Broadleaf Meadow Trees (trunk + lush multi-puff crown)
+  const oakTrunkGeo = new THREE.CylinderGeometry(0.28, 0.48, 3.8, 6);
+  oakTrunkGeo.translate(0, 1.9, 0);
+  const oakCrownParts = [];
+  const oakPuffs = [
+    [0, 5.4, 0, 2.5, 2.0, 2.4],
+    [-1.4, 4.7, 0.9, 1.75, 1.5, 1.7],
+    [1.45, 4.85, -0.7, 1.85, 1.55, 1.75],
+    [0.2, 6.4, -0.5, 1.65, 1.35, 1.6],
+  ];
+  for (const [ox, oy, oz, sx, sy, sz] of oakPuffs) {
+    const g = new THREE.DodecahedronGeometry(1, 0).toNonIndexed();
+    g.scale(sx, sy, sz);
+    g.translate(ox, oy, oz);
+    oakCrownParts.push(g);
+  }
+  const oakCrownGeo = mergeGeometries(oakCrownParts, false);
+  oakCrownParts.forEach((g) => g.dispose());
+
+  const oakMax = 420;
+  const oakTrunks = new THREE.InstancedMesh(oakTrunkGeo, treeTrunkMat, oakMax);
+  const oakCrowns = new THREE.InstancedMesh(oakCrownGeo, pineLeafMat, oakMax);
+  oakCrowns.castShadow = true;
+  oakCrowns.receiveShadow = true;
+  oakTrunks.receiveShadow = true;
+  let oakCount = 0;
+
+  for (let i = 0; i < 4200 && oakCount < oakMax; i++) {
+    const vx = (iRand() - 0.5) * 1840;
+    const vz = -930 + iRand() * 1410;
+    const riverInfo = getRiverDistInfo(vx, vz);
+    if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.35) continue;
+    const gFactor = getValleyGrassFactor(vx, vz);
+    if (gFactor < 0.42) continue;
+    if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 12) continue;
+    if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.5) continue;
+
+    const vy = sampleTerrainY(vx, vz);
+    if (vy > 24 || vy < WATER_LEVEL + 0.6) continue;
+    const slopeEst = Math.hypot(
+      sampleTerrainY(vx + 2.5, vz) - sampleTerrainY(vx - 2.5, vz),
+      sampleTerrainY(vx, vz + 2.5) - sampleTerrainY(vx, vz - 2.5)
+    ) / 5.0;
+    if (slopeEst > 0.38) continue;
+
+    const sc = 0.78 + iRand() * 0.72;
+    dummy.position.set(vx, vy - 0.15, vz);
+    dummy.rotation.set((iRand() - 0.5) * 0.05, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.05);
+    dummy.scale.set(sc * (0.95 + iRand() * 0.25), sc * (0.88 + iRand() * 0.25), sc * (0.95 + iRand() * 0.25));
+    dummy.updateMatrix();
+    oakTrunks.setMatrixAt(oakCount, dummy.matrix);
+    oakCrowns.setMatrixAt(oakCount, dummy.matrix);
+
+    const warmHue = iRand() > 0.8 ? 0.16 : 0.27;
+    instColor.setHSL(warmHue + (iRand() - 0.5) * 0.05, 0.36 + (iRand() - 0.5) * 0.08, 0.30 + (iRand() - 0.5) * 0.09);
+    oakCrowns.setColorAt(oakCount, instColor);
+
+    const cr = 0.55 * sc;
+    colliders.push({
+      minX: vx - cr,
+      maxX: vx + cr,
+      minZ: vz - cr,
+      maxZ: vz + cr,
+      maxY: vy + 6.5 * sc,
+    });
+    oakCount++;
+  }
+  oakTrunks.count = oakCount;
+  oakCrowns.count = oakCount;
+  oakTrunks.instanceMatrix.needsUpdate = true;
+  oakCrowns.instanceMatrix.needsUpdate = true;
+  if (oakCrowns.instanceColor) oakCrowns.instanceColor.needsUpdate = true;
+  group.add(oakTrunks, oakCrowns);
+
+  // 7e. Gray Granite & Mossy Boulders across the green plain (480 rocks in 1 draw call)
+  const greenRockMax = 480;
+  const greenRockMesh = new THREE.InstancedMesh(rockInstGeo, rockInstMat, greenRockMax);
+  greenRockMesh.receiveShadow = true;
+  let grCount = 0;
+  for (let i = 0; i < 3200 && grCount < greenRockMax; i++) {
+    const vx = (iRand() - 0.5) * 1840;
+    const vz = -930 + iRand() * 1410;
+    const riverInfo = getRiverDistInfo(vx, vz);
+    if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.2) continue;
+    const gFactor = getValleyGrassFactor(vx, vz);
+    if (gFactor < 0.38) continue;
+    const vy = sampleTerrainY(vx, vz);
+    if (vy > 34 || vy < WATER_LEVEL + 0.1) continue;
+
+    const sx = 1.1 + iRand() * 3.6;
+    const sy = 0.65 + iRand() * 2.2;
+    const sz = 1.0 + iRand() * 3.2;
+    dummy.position.set(vx, vy + sy * 0.28, vz);
+    dummy.rotation.set(iRand() * 0.4, iRand() * Math.PI * 2, iRand() * 0.4);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    greenRockMesh.setMatrixAt(grCount, dummy.matrix);
+    // Cool slate gray / slightly mossy stone color
+    instColor.setHSL(0.32 + (iRand() - 0.5) * 0.14, 0.08 + iRand() * 0.08, 0.42 + (iRand() - 0.5) * 0.16);
+    greenRockMesh.setColorAt(grCount, instColor);
+    if (sx > 1.8) {
+      colliders.push({
+        minX: vx - sx * 0.68,
+        maxX: vx + sx * 0.68,
+        minZ: vz - sz * 0.68,
+        maxZ: vz + sz * 0.68,
+        maxY: vy + sy * 1.15,
+      });
+    }
+    grCount++;
+  }
+  greenRockMesh.count = grCount;
+  greenRockMesh.instanceMatrix.needsUpdate = true;
+  if (greenRockMesh.instanceColor) greenRockMesh.instanceColor.needsUpdate = true;
+  group.add(greenRockMesh);
 
   // 8. Instanced Layered Desert Yucca / Agave Rosettes (240 plants * 12 blades in 1 draw call)
   const agaveParts = [];
