@@ -8,6 +8,7 @@ import { createWesternTown } from './town.js?v=38';
 import { setTextureAnisotropy } from './textures.js?v=36';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
 import { createHDRISky } from './sky.js?v=2';
+import { createDustSystem } from './dust.js?v=1';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -171,6 +172,7 @@ function updateDayNightCycle(dt, elapsedSec) {
 // --- Build World & Character ---
 const town = createWesternTown();
 scene.add(town.group);
+const dustSystem = createDustSystem(scene, town.getTerrainHeight);
 
 const playerChar = createOldShatterhandCharacter();
 const playerPos = new THREE.Vector3(0, 0, 12);
@@ -250,36 +252,9 @@ function tryToggleMount() {
   }
 }
 
-// --- Subtle Boot Dust Puff Particles ---
-const dustParticles = [];
-const dustGeo = new THREE.SphereGeometry(0.14, 6, 6);
-const dustMatBase = new THREE.MeshBasicMaterial({
-  color: 0xd9ba8a,
-  transparent: true,
-  opacity: 0.45,
-  depthWrite: false,
-});
+// --- Realistic Volumetric Dust Trail State ---
 let dustTimer = 0;
-
-function spawnDust(x, y, z) {
-  const mat = dustMatBase.clone();
-  const mesh = new THREE.Mesh(dustGeo, mat);
-  mesh.position.set(
-    x + (Math.random() - 0.5) * 0.4,
-    y + 0.1,
-    z + (Math.random() - 0.5) * 0.4
-  );
-  scene.add(mesh);
-  dustParticles.push({
-    mesh,
-    mat,
-    life: 0,
-    maxLife: 0.55 + Math.random() * 0.35,
-    vy: 0.45 + Math.random() * 0.45,
-    vx: (Math.random() - 0.5) * 0.6,
-    vz: (Math.random() - 0.5) * 0.6,
-  });
-}
+let footSide = 1;
 
 // --- Input State ---
 const keys = {};
@@ -527,12 +502,18 @@ function animate() {
     if (!kickTriggeredWake && t >= 0.42) {
       kickTriggeredWake = true;
       activeHorse.wakeUp();
-      spawnDust(
+      dustSystem.spawnBurst(
         (playerPos.x + activeHorse.root.position.x) * 0.5,
         groundY,
-        (playerPos.z + activeHorse.root.position.z) * 0.5
+        (playerPos.z + activeHorse.root.position.z) * 0.5,
+        6, 1.5, 0.55, 0.85
       );
-      spawnDust(activeHorse.root.position.x, groundY, activeHorse.root.position.z);
+      dustSystem.spawnBurst(
+        activeHorse.root.position.x,
+        groundY,
+        activeHorse.root.position.z,
+        8, 2.0, 0.7, 1.1
+      );
     }
 
     playerChar.root.position.copy(playerPos);
@@ -627,7 +608,7 @@ function animate() {
       horseVelY = 0;
       horseGrounded = true;
       activeHorse.triggerSeatBounce();
-      spawnDust(activeHorse.root.position.x, groundAtPlayer, activeHorse.root.position.z);
+      dustSystem.spawnBurst(activeHorse.root.position.x, groundAtPlayer, activeHorse.root.position.z, 7, 1.6, 0.5, 0.95);
     }
   } else if (mountState === 'dismounting' && activeHorse) {
     mountTimer += dt;
@@ -667,7 +648,7 @@ function animate() {
       isGrounded = true;
       playerVelY = 0;
       activeHorse.triggerSeatBounce();
-      spawnDust(mountEndPos.x, mountEndPos.y, mountEndPos.z);
+      dustSystem.spawnBurst(mountEndPos.x, mountEndPos.y, mountEndPos.z, 6, 1.4, 0.45, 0.85);
       activeHorse = null;
     }
   } else if (mountState === 'mounted' && activeHorse) {
@@ -708,12 +689,20 @@ function animate() {
         h.hasLeftCorral = true;
       }
 
-      if (horseGrounded && horseSpeed > 2.2) {
+      if (horseGrounded && horseSpeed > 1.8) {
         dustTimer += dt;
-        const interval = sprinting ? 0.07 : 0.17;
+        const speedNorm = THREE.MathUtils.clamp(horseSpeed / h.preset.topSpeed, 0.25, 1.0);
+        const interval = THREE.MathUtils.lerp(0.18, 0.065, speedNorm);
         if (dustTimer >= interval) {
           dustTimer = 0;
-          spawnDust(h.root.position.x, h.root.position.y, h.root.position.z);
+          dustSystem.spawnHorseStep(
+            h.root.position.x,
+            h.root.position.y,
+            h.root.position.z,
+            Math.sin(h.facing),
+            Math.cos(h.facing),
+            speedNorm
+          );
         }
       }
     }
@@ -723,7 +712,7 @@ function animate() {
     if (isPlaying && keys['Space'] && horseGrounded) {
       horseVelY = h.preset.jumpPower;
       horseGrounded = false;
-      spawnDust(h.root.position.x, h.root.position.y, h.root.position.z);
+      dustSystem.spawnBurst(h.root.position.x, h.root.position.y, h.root.position.z, 10, 2.2, 0.8, 1.2);
     }
 
     if (!horseGrounded) {
@@ -733,7 +722,7 @@ function animate() {
         h.root.position.y = hGroundY;
         horseVelY = 0;
         horseGrounded = true;
-        spawnDust(h.root.position.x, h.root.position.y, h.root.position.z);
+        dustSystem.spawnBurst(h.root.position.x, h.root.position.y, h.root.position.z, 12, 2.6, 0.9, 1.35);
       }
     } else {
       h.root.position.y = THREE.MathUtils.lerp(h.root.position.y, hGroundY, Math.min(1, dt * 14));
@@ -782,13 +771,22 @@ function animate() {
       speedRatio = sprinting ? 1.0 : 0.55;
       speedMode = sprinting ? 'Beh' : 'Chôdza';
 
-      // Spawn dust puffs when moving on ground
+      // Spawn realistic alternating boot dust plumes when moving on ground
       if (isGrounded) {
         dustTimer += dt;
-        const interval = sprinting ? 0.1 : 0.24;
+        const interval = sprinting ? 0.085 : 0.22;
         if (dustTimer >= interval) {
           dustTimer = 0;
-          spawnDust(playerPos.x, playerPos.y, playerPos.z);
+          footSide = -footSide;
+          dustSystem.spawnFootstep(
+            playerPos.x,
+            playerPos.y,
+            playerPos.z,
+            worldDirX,
+            worldDirZ,
+            sprinting ? 0.95 : 0.48,
+            footSide
+          );
         }
       }
     }
@@ -815,7 +813,7 @@ function animate() {
     if (isPlaying && keys['Space'] && isGrounded) {
       playerVelY = 7.4;
       isGrounded = false;
-      spawnDust(playerPos.x, playerPos.y, playerPos.z);
+      dustSystem.spawnBurst(playerPos.x, playerPos.y, playerPos.z, 7, 1.5, 0.55, 0.85);
     }
 
     if (!isGrounded) {
@@ -825,7 +823,7 @@ function animate() {
         playerPos.y = groundY;
         playerVelY = 0;
         isGrounded = true;
-        spawnDust(playerPos.x, playerPos.y, playerPos.z);
+        dustSystem.spawnBurst(playerPos.x, playerPos.y, playerPos.z, 10, 2.0, 0.72, 1.05);
       }
     } else {
       playerPos.y = THREE.MathUtils.lerp(playerPos.y, groundY, Math.min(1, dt * 14));
@@ -883,24 +881,16 @@ function animate() {
   // Update living world (emissive glow, lantern flicker, swinging saloon doors, rolling tumbleweeds)
   town.update(dt, elapsed, playerPos, nightFactor);
 
-  // Update boot dust particles
-  for (let i = dustParticles.length - 1; i >= 0; i--) {
-    const p = dustParticles[i];
-    p.life += dt;
-    const t = p.life / p.maxLife;
-    if (t >= 1) {
-      scene.remove(p.mesh);
-      p.mat.dispose();
-      dustParticles.splice(i, 1);
-      continue;
-    }
-    p.mesh.position.x += p.vx * dt;
-    p.mesh.position.y += p.vy * dt;
-    p.mesh.position.z += p.vz * dt;
-    const sc = 1 + t * 2.2;
-    p.mesh.scale.setScalar(sc);
-    p.mat.opacity = 0.38 * (1 - t);
-  }
+  // Update volumetric dust plumes & ballistic sand grit
+  dustSystem.update(dt, elapsed, {
+    sunDir: _sunDir.y >= -0.05 ? _sunDir : _moonDir,
+    sunColor: sunLight.color,
+    hemiSky: hemiLight.color,
+    hemiGround: hemiLight.groundColor,
+    fogColor: scene.fog.color,
+    fogDensity: scene.fog.density,
+    nightFactor,
+  });
 
   // Third-person camera positioning
   let desiredCamPos;
