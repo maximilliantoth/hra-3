@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createOldShatterhandCharacter } from './character.js?v=36';
 import { createWesternTown } from './town.js?v=34';
 import { setTextureAnisotropy } from './textures.js?v=34';
-import { createHorse, HORSE_PRESETS } from './horse.js?v=37';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=38';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -424,10 +424,19 @@ function animate() {
     if (keys['KeyF']) camPitch = THREE.MathUtils.clamp(camPitch + 2.2 * dt, -0.55, 1.15);
   }
 
-  // Smooth zoom distance target (pull back comfortably when horseback riding)
+  // Smooth zoom distance target & subtle dynamic FOV kick at full gallop
   const rideZoomBoost = mountState === 'mounted' || mountState === 'mounting' ? 2.1 : 0;
   const targetDist = camDistances[camDistIndex] + rideZoomBoost;
   camDist = THREE.MathUtils.lerp(camDist, targetDist, dt * 4);
+  const gallopFovBoost =
+    mountState === 'mounted' && activeHorse
+      ? THREE.MathUtils.clamp(horseSpeed / activeHorse.preset.topSpeed, 0, 1) * 5.5
+      : 0;
+  const desiredFov = 58 + gallopFovBoost;
+  if (Math.abs(camera.fov - desiredFov) > 0.05) {
+    camera.fov = THREE.MathUtils.lerp(camera.fov, desiredFov, Math.min(1, dt * 5));
+    camera.updateProjectionMatrix();
+  }
 
   // Movement input
   let moveX = 0;

@@ -544,6 +544,10 @@ export function createHorse(preset, x, z, rotY = 0) {
   // Animation & sleep state (horses in corral start sitting down & sleeping)
   let mixer = null;
   let runAction = null;
+  let horseMesh = null;
+  let restInfluences = null;
+  let currentGaitAmp = 0;
+  let gaitPhase = Math.random() * Math.PI * 2;
   let loaded = false;
   let idleTime = Math.random() * 20;
   let hasLeftCorral = false;
@@ -652,6 +656,10 @@ export function createHorse(preset, x, z, rotY = 0) {
         runAction.time = 0.0;
         runAction.timeScale = 0;
         mixer.update(0.0);
+        if (primaryMesh && primaryMesh.morphTargetInfluences) {
+          horseMesh = primaryMesh;
+          restInfluences = Array.from(primaryMesh.morphTargetInfluences);
+        }
       }
 
       loaded = true;
@@ -697,6 +705,20 @@ export function createHorse(preset, x, z, rotY = 0) {
       seatBounceTimer = Math.max(0, seatBounceTimer - dt);
     }
 
+    // Blend stride amplitude based on gait: calm short steps at walk, medium at trot, full at gallop
+    const targetGaitAmp = !isGrounded
+      ? 0.92
+      : speedRatio < 0.05
+        ? idleMode === 'paw'
+          ? 0.55
+          : 0.0
+        : speedRatio < 0.48
+          ? lerp(0.24, 0.42, (speedRatio - 0.05) / 0.43)
+          : speedRatio < 0.78
+            ? lerp(0.42, 0.78, (speedRatio - 0.48) / 0.3)
+            : lerp(0.78, 1.0, clamp((speedRatio - 0.78) / 0.22, 0, 1));
+    currentGaitAmp = lerp(currentGaitAmp, targetGaitAmp, Math.min(1, dt * 8));
+
     if (loaded && mixer && runAction) {
       if (sleepBlend > 0.02) {
         // Folded-leg resting pose while sleeping, smoothly blending back to planted standing pose
@@ -711,22 +733,38 @@ export function createHorse(preset, x, z, rotY = 0) {
         if (idleMode === 'paw') {
           runAction.timeScale = 0.72;
           mixer.update(dt);
-          // Keep pawing within a short ground-contact oscillation rather than running full gallop
           if (runAction.time > 0.24) {
             runAction.time = 0.0;
           }
         } else {
           runAction.timeScale = 0.0;
-          // Smoothly return to planted standing pose
           runAction.time = lerp(runAction.time, 0.0, Math.min(1, dt * 6));
           mixer.update(0.0);
         }
-      } else if (speedRatio < 0.52) {
-        runAction.timeScale = lerp(runAction.timeScale, 1.15 + speedRatio * 0.9, blend);
+      } else if (speedRatio < 0.48) {
+        // Calm slow walk: relaxed cadence, not slow-mo gallop
+        const walkRate = lerp(0.58, 0.92, (speedRatio - 0.05) / 0.43);
+        runAction.timeScale = lerp(runAction.timeScale, walkRate, blend);
+        mixer.update(dt);
+      } else if (speedRatio < 0.78) {
+        // Brisk trot / canter
+        const trotRate = lerp(0.92, 1.42, (speedRatio - 0.48) / 0.3);
+        runAction.timeScale = lerp(runAction.timeScale, trotRate, blend);
         mixer.update(dt);
       } else {
-        runAction.timeScale = lerp(runAction.timeScale, 1.65 + speedRatio * 0.95, blend);
+        // Full gallop
+        const gallopRate = lerp(1.42, 2.02, clamp((speedRatio - 0.78) / 0.22, 0, 1));
+        runAction.timeScale = lerp(runAction.timeScale, gallopRate, blend);
         mixer.update(dt);
+      }
+
+      // Scale morph-target stride deformation toward the standing pose so slow walking
+      // takes short, natural steps instead of a slow-motion sprint
+      if (sleepBlend <= 0.02 && horseMesh && horseMesh.morphTargetInfluences && restInfluences) {
+        const inf = horseMesh.morphTargetInfluences;
+        for (let i = 0; i < inf.length; i++) {
+          inf[i] = lerp(restInfluences[i] ?? 0, inf[i], currentGaitAmp);
+        }
       }
     }
 
@@ -784,11 +822,26 @@ export function createHorse(preset, x, z, rotY = 0) {
       }
       modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0 + breath * 0.01 - bounceAmt * 0.035, blend);
     } else {
-      const freq = speedRatio < 0.52 ? 5.5 : 10.2;
+      // Distinct body rhythm per gait: gentle lateral sway at walk, rhythmic bounce at trot, rock at gallop
+      const gaitFreq = speedRatio < 0.48 ? 3.8 : speedRatio < 0.78 ? 6.8 : 10.6;
+      gaitPhase += dt * gaitFreq;
       modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0, blend);
-      modelPivot.rotation.x = lerp(modelPivot.rotation.x, Math.sin(elapsed * freq) * speedRatio * 0.045, blend);
-      modelPivot.rotation.z = lerp(modelPivot.rotation.z, 0, blend);
-      modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(elapsed * freq * 0.5)) * speedRatio * 0.04, blend);
+      if (speedRatio < 0.48) {
+        // Walk: calm lateral hip sway + subtle head/neck nod
+        modelPivot.rotation.x = lerp(modelPivot.rotation.x, Math.sin(gaitPhase * 2) * 0.016, blend);
+        modelPivot.rotation.z = lerp(modelPivot.rotation.z, Math.sin(gaitPhase) * 0.024, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(gaitPhase)) * 0.018, blend);
+      } else if (speedRatio < 0.78) {
+        // Trot / canter: crisp 2-beat bounce
+        modelPivot.rotation.x = lerp(modelPivot.rotation.x, Math.sin(gaitPhase) * 0.032, blend);
+        modelPivot.rotation.z = lerp(modelPivot.rotation.z, Math.sin(gaitPhase * 0.5) * 0.015, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(gaitPhase * 0.5)) * 0.034, blend);
+      } else {
+        // Full gallop: sweeping forward-back rock & suspension
+        modelPivot.rotation.x = lerp(modelPivot.rotation.x, Math.sin(gaitPhase) * speedRatio * 0.052, blend);
+        modelPivot.rotation.z = lerp(modelPivot.rotation.z, 0, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(gaitPhase * 0.5)) * speedRatio * 0.05, blend);
+      }
     }
   }
 
