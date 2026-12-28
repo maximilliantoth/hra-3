@@ -1178,44 +1178,68 @@ export function createWesternTown() {
     return Math.sin((wz + 300) * 0.011) * 14;
   }
 
+  function getRingRadius(ang) {
+    return 355 + Math.sin(ang * 5 + 0.6) * 18 + Math.cos(ang * 3 - 0.8) * 14;
+  }
+
   function getValleyGrassFactor(wx, wz) {
-    if (wz > -145) return 0;
-    const passCenterX = getValleyPassCenterX(wz);
-    const dxPass = Math.abs(wx - passCenterX);
+    const r = Math.hypot(wx, wz);
+    const ang = Math.atan2(wz, wx);
+    const ringR = getRingRadius(ang);
 
-    // Gradual transition from dry desert sand into green valley grass heading north
-    const northProg = smoothstep(-155, -335, wz);
-    if (northProg <= 0.001) return 0;
+    // 1. Vast green meadow plains continuing behind the mountains (north half & beyond the ring)
+    const beyondMtn = smoothstep(ringR + 10, ringR + 82, r);
+    const northHalf = smoothstep(40, -140, wz);
+    const behindGrass = beyondMtn * northHalf;
 
-    // Keep grass tightly hugged inside the narrow canyon, opening gently past the mountain ring
-    const pastRing = smoothstep(-375, -470, wz);
-    const halfInner = THREE.MathUtils.lerp(11.5, 22, pastRing);
-    const halfOuter = THREE.MathUtils.lerp(34, 68, pastRing);
-    const lateral = 1 - smoothstep(halfInner, halfOuter, dxPass);
-    if (lateral <= 0.001) return 0;
+    // 2. Narrow northern valley pass cutting from the desert through the mountains
+    let passGrass = 0;
+    if (wz <= -145) {
+      const passCenterX = getValleyPassCenterX(wz);
+      const dxPass = Math.abs(wx - passCenterX);
+      const northProg = smoothstep(-155, -335, wz);
+      const pastRing = smoothstep(-375, -510, wz);
+      const halfInner = THREE.MathUtils.lerp(11.5, 420, pastRing);
+      const halfOuter = THREE.MathUtils.lerp(34, 1100, pastRing);
+      const lateral = 1 - smoothstep(halfInner, halfOuter, dxPass);
+      passGrass = northProg * lateral;
+    }
 
-    // Organic patchy edge so desert transitions naturally into grass
+    const base = Math.max(passGrass, behindGrass);
+    if (base <= 0.001) return 0;
+
+    // Organic patchy edge so desert transitions naturally into green grass
     const edgeNoise =
       Math.sin(wx * 0.085 + wz * 0.065) * 0.14 +
       Math.cos(wx * 0.042 - wz * 0.052) * 0.10;
-    return THREE.MathUtils.clamp((northProg + edgeNoise * northProg * 1.15) * lateral, 0, 1);
+    return THREE.MathUtils.clamp(base + edgeNoise * base * 0.85, 0, 1);
   }
 
   function sampleTerrainY(wx, wz) {
     const r = Math.hypot(wx, wz);
+    const ang = Math.atan2(wz, wx);
+    const ringRadius = getRingRadius(ang);
 
-    // 1. Keep the village core flat; gentle desert dunes outside
+    // 1. Keep the village core flat; gentle desert dunes inside the basin
     const townBlend = THREE.MathUtils.clamp((r - 44) / 48, 0, 1);
+    const insideFade = 1 - smoothstep(ringRadius + 20, ringRadius + 110, r);
     const duneH =
       (Math.sin(wx * 0.028) * Math.cos(wz * 0.024) * 3.4 +
         Math.sin((wx + wz) * 0.013) * 2.1 +
         Math.cos(wx * 0.06 - wz * 0.045) * 0.8) *
-      townBlend;
+      townBlend *
+      insideFade;
 
-    // 2. Massive mountain ring (~30s sprint = ~285-355m from village on every side)
-    const ang = Math.atan2(wz, wx);
-    const ringRadius =
-      355 + Math.sin(ang * 5 + 0.6) * 18 + Math.cos(ang * 3 - 0.8) * 14;
+    // 1b. Sweeping gentle rolling meadow hills beyond the mountains
+    const beyondFade = smoothstep(ringRadius + 28, ringRadius + 125, r);
+    const meadowH =
+      (Math.sin(wx * 0.0085 + 0.4) * Math.cos(wz * 0.0075 - 0.2) * 6.5 +
+        Math.sin((wx - wz) * 0.014) * 3.6 +
+        Math.cos(wx * 0.022 + wz * 0.019) * 1.6 +
+        4.2) *
+      beyondFade;
+
+    // 2. Massive mountain ring (~355m from village on every side)
     const distFromRing = Math.abs(r - ringRadius);
     let mtnH = 0;
     if (distFromRing < 125) {
@@ -1240,16 +1264,16 @@ export function createWesternTown() {
       mtnH *= carve;
     }
 
-    return duneH + mtnH;
+    return duneH + meadowH + mtnH;
   }
 
-  // --- 1. Huge Sand & Gravel Desert Terrain + Surrounding Massive Mountains ---
+  // --- 1. Huge Sand & Gravel Desert Terrain + Surrounding Mountains + Green Plains Beyond ---
   const sandPBR = createSandGravelTextures();
-  sandPBR.map.repeat.set(36, 36);
-  sandPBR.normalMap.repeat.set(36, 36);
-  sandPBR.roughnessMap.repeat.set(36, 36);
+  sandPBR.map.repeat.set(62, 62);
+  sandPBR.normalMap.repeat.set(62, 62);
+  sandPBR.roughnessMap.repeat.set(62, 62);
 
-  const terrainGeo = new THREE.PlaneGeometry(1280, 1280, 256, 256);
+  const terrainGeo = new THREE.PlaneGeometry(2200, 2200, 300, 300);
   terrainGeo.rotateX(-Math.PI / 2);
 
   const posAttr = terrainGeo.attributes.position;
@@ -1297,11 +1321,11 @@ export function createWesternTown() {
       tmpTerrainCol.lerp(colRidge, smoothstep(72, 118, y) * 0.5);
     }
 
-    // Gradual desert -> dry olive -> green meadow grass inside the narrow northern valley
+    // Gradual desert -> dry olive -> green meadow grass inside the narrow northern valley & beyond the mountains
     const rawGrass = getValleyGrassFactor(vx, vz);
     if (rawGrass > 0.001) {
       const slopeFade = 1 - smoothstep(0.24, 0.65, slope);
-      const elevFade = 1 - smoothstep(14, 34, y);
+      const elevFade = 1 - smoothstep(22, 42, y);
       const gMix = rawGrass * slopeFade * elevFade;
       if (gMix > 0.001) {
         if (rawGrass < 0.5) {
@@ -2056,8 +2080,8 @@ export function createWesternTown() {
 
   // Populate map data for the minimap & full world map (empty outer world until user adds landmarks)
   const mapData = {
-    worldLimit: 520,
-    terrainSize: 1280,
+    worldLimit: 940,
+    terrainSize: 2200,
     trails: [],
     mesas: (mesaConfigs || []).map((m) => ({
       x: m.x,
@@ -2528,32 +2552,32 @@ export function createWesternTown() {
   if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
   group.add(grassMesh);
 
-  // 7b. Instanced Valley Green Grass Tufts (gradually thicker & lusher heading north into the narrow valley)
-  const valleyGrassMax = 1400;
+  // 7b. Instanced Valley Green Grass Tufts (dense in narrow canyon pass + sweeping green plains beyond mountains)
+  const valleyGrassMax = 3400;
   const valleyGrassMesh = new THREE.InstancedMesh(grassGeo, grassMat, valleyGrassMax);
   valleyGrassMesh.receiveShadow = true;
   let vgCount = 0;
   const dryTuftCol = new THREE.Color(0x9ea84a);
   const lushTuftCol = new THREE.Color(0x3a8730);
-  for (let i = 0; i < 3600 && vgCount < valleyGrassMax; i++) {
-    const vz = -158 - iRand() * 355;
+
+  // Pass 1: narrow northern valley pass emerging from the desert
+  for (let i = 0; i < 3200 && vgCount < 1300; i++) {
+    const vz = -158 - iRand() * 290;
     const passX = getValleyPassCenterX(vz);
-    const pastRing = smoothstep(-375, -470, vz);
-    const spread = THREE.MathUtils.lerp(28, 58, pastRing);
+    const pastRing = smoothstep(-375, -455, vz);
+    const spread = THREE.MathUtils.lerp(28, 85, pastRing);
     const vx = passX + (iRand() - 0.5) * 2 * spread;
 
     const gFactor = getValleyGrassFactor(vx, vz);
     if (gFactor < 0.08) continue;
-    // Gradually increase tuft density from the desert mouth into the green valley
     if (iRand() > gFactor * 0.95) continue;
 
     const vy = sampleTerrainY(vx, vz);
-    // Keep grass off steep rocky canyon walls
     const slopeEst = Math.hypot(
       sampleTerrainY(vx + 1.5, vz) - sampleTerrainY(vx - 1.5, vz),
       sampleTerrainY(vx, vz + 1.5) - sampleTerrainY(vx, vz - 1.5)
     ) / 3.0;
-    if (slopeEst > 0.42 || vy > 16) continue;
+    if (slopeEst > 0.42 || vy > 20) continue;
 
     const gsc = (0.62 + gFactor * 0.65) * (0.78 + iRand() * 0.62);
     dummy.position.set(vx, vy - 0.02, vz);
@@ -2566,6 +2590,33 @@ export function createWesternTown() {
     valleyGrassMesh.setColorAt(vgCount, instColor);
     vgCount++;
   }
+
+  // Pass 2: wide green meadow plains continuing past the mountains (2-min horse-sprint world diameter)
+  for (let i = 0; i < 6500 && vgCount < valleyGrassMax; i++) {
+    const vx = (iRand() - 0.5) * 1840;
+    const vz = -930 + iRand() * 930;
+    const gFactor = getValleyGrassFactor(vx, vz);
+    if (gFactor < 0.25) continue;
+    const vy = sampleTerrainY(vx, vz);
+    if (vy > 24) continue;
+    const slopeEst = Math.hypot(
+      sampleTerrainY(vx + 2.0, vz) - sampleTerrainY(vx - 2.0, vz),
+      sampleTerrainY(vx, vz + 2.0) - sampleTerrainY(vx, vz - 2.0)
+    ) / 4.0;
+    if (slopeEst > 0.38) continue;
+
+    const gsc = (0.82 + gFactor * 0.72) * (0.8 + iRand() * 0.7);
+    dummy.position.set(vx, vy - 0.02, vz);
+    dummy.rotation.set((iRand() - 0.5) * 0.14, iRand() * Math.PI * 2, (iRand() - 0.5) * 0.14);
+    dummy.scale.set(gsc * (1.0 + iRand() * 0.35), gsc * (0.95 + iRand() * 0.4), gsc * (1.0 + iRand() * 0.35));
+    dummy.updateMatrix();
+    valleyGrassMesh.setMatrixAt(vgCount, dummy.matrix);
+
+    instColor.copy(dryTuftCol).lerp(lushTuftCol, THREE.MathUtils.clamp(gFactor * 1.1 + (iRand() - 0.5) * 0.18, 0, 1));
+    valleyGrassMesh.setColorAt(vgCount, instColor);
+    vgCount++;
+  }
+
   valleyGrassMesh.count = vgCount;
   valleyGrassMesh.instanceMatrix.needsUpdate = true;
   if (valleyGrassMesh.instanceColor) valleyGrassMesh.instanceColor.needsUpdate = true;

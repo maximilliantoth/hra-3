@@ -4,12 +4,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
-import { createWesternTown } from './town.js?v=43';
+import { createWesternTown } from './town.js?v=44';
 import { setTextureAnisotropy } from './textures.js?v=36';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
-import { createHDRISky } from './sky.js?v=3';
+import { createHDRISky } from './sky.js?v=4';
 import { createDustSystem } from './dust.js?v=1';
-import { createWorldMap } from './map.js?v=4';
+import { createWorldMap } from './map.js?v=5';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -54,7 +54,7 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 // --- Camera ---
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 1400);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 2600);
 
 // --- Post-Processing: HDR Emissive Bloom ---
 const composerTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
@@ -448,9 +448,9 @@ function resolveCollisions(pos, radius = 0.45) {
       }
     }
   }
-  // Keep player inside the huge desert valley & mountain ring
-  // (northern valley pass stays wide open so you can cross to the other side!)
-  const worldLimit = 560;
+  // Keep player inside the expanded world (~2-minute horse-sprint diameter ≈ 1880m)
+  // (northern valley pass stays open into the vast green plains behind the mountains!)
+  const worldLimit = 940;
   pos.x = THREE.MathUtils.clamp(pos.x, -worldLimit, worldLimit);
   pos.z = THREE.MathUtils.clamp(pos.z, -worldLimit, worldLimit);
 

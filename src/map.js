@@ -107,15 +107,15 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
         let r;
         let g;
         let b;
-        if (h < 14) {
-          // Desert sand basin & northern valley floor (gradually greening inside the narrow pass)
-          const shade = Math.max(-0.6, Math.min(1, h / 14));
+        if (h < 24) {
+          // Desert sand basin, narrow northern valley floor & green plains beyond the mountains
+          const shade = Math.max(-0.6, Math.min(1, h / 24));
           r = 218 + shade * 12;
           g = 188 + shade * 9;
           b = 142 + shade * 5;
           const grass = mapData.getValleyGrassFactor ? mapData.getValleyGrassFactor(wx, wz) : 0;
           if (grass > 0.01) {
-            const gf = Math.min(1, grass * (1 - Math.max(0, (h - 6) / 10)));
+            const gf = Math.min(1, grass * (1 - Math.max(0, (h - 16) / 10)));
             r = r * (1 - gf) + 104 * gf;
             g = g * (1 - gf) + 148 * gf;
             b = b * (1 - gf) + 78 * gf;
