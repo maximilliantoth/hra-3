@@ -6,7 +6,21 @@ import {
   createLeatherPBR,
   createMetalPBR,
   createWoodPlankPBR,
-} from './textures.js?v=21';
+} from './textures.js?v=22';
+
+function makeFabricMaterial(pbr, { sheenHex = 0xeed9be, ...extra } = {}) {
+  return new THREE.MeshPhysicalMaterial({
+    map: pbr.map,
+    normalMap: pbr.normalMap,
+    roughnessMap: pbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.0,
+    sheen: 0.55,
+    sheenRoughness: 0.72,
+    sheenColor: new THREE.Color(sheenHex),
+    ...extra,
+  });
+}
 
 function makePBRMaterial(pbr, extra = {}) {
   return new THREE.MeshStandardMaterial({
@@ -131,7 +145,7 @@ function buildConformalCowboyClothing(model, baseSkinned, materials) {
     }
   }
 
-  function spawnShell(indices, material, thicknessMeters, name) {
+  function spawnShell(indices, material, thicknessMeters, name, zoneType) {
     if (indices.length === 0) return;
 
     // Build compact vertex subset so each garment is lightweight
@@ -139,11 +153,13 @@ function buildConformalCowboyClothing(model, baseSkinned, materials) {
     const newPos = [];
     const newNorm = [];
     const newUv = [];
+    const newColor = [];
     const newSI = [];
     const newSW = [];
     const newIdx = [];
 
     const offsetLocal = thicknessMeters * meterToLocal;
+    const tmpModel = new THREE.Vector3();
 
     for (let i = 0; i < indices.length; i++) {
       const oldI = indices[i];
@@ -152,20 +168,58 @@ function buildConformalCowboyClothing(model, baseSkinned, materials) {
         nextI = newPos.length / 3;
         remap.set(oldI, nextI);
 
+        const px = posAttr.getX(oldI);
+        const py = posAttr.getY(oldI);
+        const pz = posAttr.getZ(oldI);
         const nx = normAttr.getX(oldI);
         const ny = normAttr.getY(oldI);
         const nz = normAttr.getZ(oldI);
         const nLen = Math.hypot(nx, ny, nz) || 1;
 
         newPos.push(
-          posAttr.getX(oldI) + (nx / nLen) * offsetLocal,
-          posAttr.getY(oldI) + (ny / nLen) * offsetLocal,
-          posAttr.getZ(oldI) + (nz / nLen) * offsetLocal
+          px + (nx / nLen) * offsetLocal,
+          py + (ny / nLen) * offsetLocal,
+          pz + (nz / nLen) * offsetLocal
         );
         newNorm.push(nx / nLen, ny / nLen, nz / nLen);
 
+        // Procedural AO & seam shading in vertex colors for realistic depth
+        tmpModel.set(px, py, pz).applyMatrix4(skinnedToModel);
+        let shade = 1.0;
+
+        // Slight top-to-bottom ambient occlusion (darker near ground, brighter on shoulders)
+        shade *= THREE.MathUtils.lerp(0.76, 1.08, THREE.MathUtils.clamp(tmpModel.y / 1.55, 0, 1));
+        // Darken contact crease around waist gun belt
+        const beltDist = Math.abs(tmpModel.y - yHips);
+        shade *= 1.0 - Math.exp(-(beltDist * beltDist) / 0.0045) * 0.28;
+        // Darken inner-thigh & knee bend creases
+        if (zoneType === 'denim' || zoneType === 'chaps') {
+          if (Math.abs(tmpModel.x) < 0.065) shade *= 0.78;
+          const kneeDist = Math.abs(tmpModel.y - yKnee);
+          shade *= 1.0 - Math.exp(-(kneeDist * kneeDist) / 0.005) * 0.16;
+        }
+        // Darken seam where yoke meets jacket
+        if (zoneType === 'jacket') {
+          const yokeSeam = Math.abs(tmpModel.y - (yChest + 0.045));
+          shade *= 1.0 - Math.exp(-(yokeSeam * yokeSeam) / 0.0025) * 0.24;
+          // Slightly darken underarms
+          if (Math.abs(tmpModel.x) > 0.16 && tmpModel.y < yChest + 0.02 && tmpModel.y > yHips + 0.22) {
+            shade *= 0.82;
+          }
+        }
+        // Subtle dusty weathering at very bottom of boots
+        if (zoneType === 'boots') {
+          const dustT = THREE.MathUtils.clamp(1.0 - tmpModel.y / 0.22, 0, 1);
+          const r = THREE.MathUtils.lerp(shade, shade * 1.12, dustT);
+          const g = THREE.MathUtils.lerp(shade, shade * 1.02, dustT);
+          const b = THREE.MathUtils.lerp(shade, shade * 0.82, dustT);
+          newColor.push(r, g, b);
+        } else {
+          newColor.push(shade, shade, shade);
+        }
+
         if (uvAttr) {
-          newUv.push(uvAttr.getX(oldI) * 2.0, uvAttr.getY(oldI) * 2.0);
+          newUv.push(uvAttr.getX(oldI) * 2.2, uvAttr.getY(oldI) * 2.2);
         } else {
           newUv.push(0, 0);
         }
@@ -180,6 +234,7 @@ function buildConformalCowboyClothing(model, baseSkinned, materials) {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(newNorm, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(newUv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(newColor, 3));
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(newSI, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(newSW, 4));
     geo.setIndex(newIdx);
@@ -198,11 +253,11 @@ function buildConformalCowboyClothing(model, baseSkinned, materials) {
   }
 
   // Thin, tailored, zero-clipping thicknesses (7–11 mm above the robot body)
-  spawnShell(buckets.yoke, materials.yokeLeather, 0.011, 'CowboyYokeShell');
-  spawnShell(buckets.jacket, materials.buckskinJacket, 0.009, 'CowboyJacketShell');
-  spawnShell(buckets.denim, materials.denimPants, 0.007, 'CowboyDenimShell');
-  spawnShell(buckets.chaps, materials.chapsLeather, 0.01, 'CowboyChapsShell');
-  spawnShell(buckets.boots, materials.bootsLeather, 0.008, 'CowboyBootsShell');
+  spawnShell(buckets.yoke, materials.yokeLeather, 0.011, 'CowboyYokeShell', 'yoke');
+  spawnShell(buckets.jacket, materials.buckskinJacket, 0.009, 'CowboyJacketShell', 'jacket');
+  spawnShell(buckets.denim, materials.denimPants, 0.007, 'CowboyDenimShell', 'denim');
+  spawnShell(buckets.chaps, materials.chapsLeather, 0.01, 'CowboyChapsShell', 'chaps');
+  spawnShell(buckets.boots, materials.bootsLeather, 0.008, 'CowboyBootsShell', 'boots');
 }
 
 // Sculpted wide-brimmed Western cowboy hat in warm light/medium brown
@@ -353,20 +408,90 @@ function createHenryRifle(woodMat, brassMat, steelMat, leatherMat) {
   return rifle;
 }
 
-// Compact bandana scarf sitting cleanly on Neck bone
+// Realistic draped crimson/red western bandana with sculpted folds, knot & swaying tails
 function createNeckBandana(scarfMat) {
   const g = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.02, 8, 20), scarfMat);
-  ring.rotation.x = Math.PI / 2;
+  g.name = 'RedBandana';
+
+  // Sculpted wrapped collar with natural cloth ripples
+  const collarGeo = new THREE.TorusGeometry(0.102, 0.025, 12, 28);
+  const cp = collarGeo.attributes.position;
+  for (let i = 0; i < cp.count; i++) {
+    const x = cp.getX(i);
+    const y = cp.getY(i);
+    const z = cp.getZ(i);
+    const ang = Math.atan2(y, x);
+    const ripple = Math.sin(ang * 9.0) * 0.0035;
+    cp.setXYZ(i, x * (1.02 + ripple), y * (1.08 + ripple), z * 1.15);
+  }
+  collarGeo.computeVertexNormals();
+  const ring = new THREE.Mesh(collarGeo, scarfMat);
+  ring.rotation.x = Math.PI / 2 + 0.12;
   ring.castShadow = true;
+  ring.receiveShadow = true;
   g.add(ring);
 
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.105, 5), scarfMat);
-  tail.scale.set(1.0, 1.0, 0.38);
-  tail.rotation.x = Math.PI - 0.18;
-  tail.position.set(0, -0.052, 0.092);
-  g.add(tail);
-  return g;
+  // Subtle upper fold layer for realistic layered bandana thickness
+  const foldRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.014, 10, 24), scarfMat);
+  foldRing.rotation.x = Math.PI / 2 + 0.04;
+  foldRing.position.y = 0.016;
+  foldRing.castShadow = true;
+  g.add(foldRing);
+
+  // Front knot & flowing folded triangular bib (pivot for gentle motion)
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, -0.01, 0.105);
+  g.add(tailPivot);
+
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), scarfMat);
+  knot.scale.set(1.2, 0.9, 0.85);
+  knot.castShadow = true;
+  tailPivot.add(knot);
+
+  // Curved triangular bandana bib resting cleanly on upper chest
+  const bibShape = new THREE.Shape();
+  bibShape.moveTo(-0.088, 0.015);
+  bibShape.quadraticCurveTo(0, -0.01, 0.088, 0.015);
+  bibShape.quadraticCurveTo(0.048, -0.095, 0, -0.155);
+  bibShape.quadraticCurveTo(-0.048, -0.095, -0.088, 0.015);
+  const bibGeo = new THREE.ExtrudeGeometry(bibShape, {
+    depth: 0.01,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+  });
+  const bp = bibGeo.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i);
+    const y = bp.getY(i);
+    const z = bp.getZ(i);
+    // Curve gently around the chest contour + vertical drape fold
+    const curveZ = -(x * x) * 1.9 + Math.cos(x * 38.0) * 0.006 * THREE.MathUtils.clamp(-y / 0.14, 0, 1);
+    bp.setZ(i, z + curveZ);
+  }
+  bibGeo.computeVertexNormals();
+  const bib = new THREE.Mesh(bibGeo, scarfMat);
+  bib.position.set(0, -0.015, 0.002);
+  bib.rotation.x = -0.16;
+  bib.castShadow = true;
+  bib.receiveShadow = true;
+  tailPivot.add(bib);
+
+  // Two soft loose knot tails tucked behind front bib
+  [-1, 1].forEach((side) => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.012, 0, 0.006),
+      new THREE.Vector3(side * 0.032, -0.055, 0.014),
+      new THREE.Vector3(side * 0.024, -0.11, 0.008),
+    ]);
+    const strand = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.0085, 6, false), scarfMat);
+    strand.scale.set(1.3, 1.0, 0.55);
+    strand.castShadow = true;
+    tailPivot.add(strand);
+  });
+
+  return { group: g, tailPivot };
 }
 
 // Western leather gun belt + holster + revolver mounted cleanly to Hips bone
@@ -417,44 +542,58 @@ export function createOldShatterhandCharacter() {
   const root = new THREE.Group();
   root.name = 'CowboyRobot';
 
-  // Light-brown cowboy PBR materials
+  // Light-brown cowboy PBR materials with vertex-color AO shading & physical fabric sheen
   const clothingMaterials = {
-    yokeLeather: makePBRMaterial(createLeatherPBR('#8f6239', 630), {
-      normalScale: new THREE.Vector2(0.8, 0.8),
-      metalness: 0.04,
+    yokeLeather: makePBRMaterial(createLeatherPBR('#8a5b32', 630), {
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      metalness: 0.05,
+      vertexColors: true,
       side: THREE.FrontSide,
     }),
-    buckskinJacket: makePBRMaterial(createBuckskinPBR('#c79a66', 531), {
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      metalness: 0.02,
+    buckskinJacket: makeFabricMaterial(createBuckskinPBR('#c99c67', 531), {
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      sheen: 0.65,
+      sheenRoughness: 0.68,
+      sheenHex: 0xf2d9b6,
+      vertexColors: true,
       side: THREE.FrontSide,
     }),
-    denimPants: makePBRMaterial(createCanvasFabricPBR('#7d634a', 732, 2, 2), {
-      normalScale: new THREE.Vector2(0.75, 0.75),
+    denimPants: makeFabricMaterial(createCanvasFabricPBR('#7b6046', 732, 2, 2), {
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      sheen: 0.45,
+      sheenRoughness: 0.78,
+      sheenHex: 0xd9bf9d,
+      vertexColors: true,
       side: THREE.FrontSide,
     }),
-    chapsLeather: makePBRMaterial(createLeatherPBR('#9e6f43', 633), {
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      metalness: 0.04,
+    chapsLeather: makePBRMaterial(createLeatherPBR('#9e6b3d', 633), {
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      metalness: 0.05,
+      vertexColors: true,
       side: THREE.FrontSide,
     }),
-    bootsLeather: makePBRMaterial(createLeatherPBR('#5c391e', 634), {
-      normalScale: new THREE.Vector2(0.9, 0.9),
-      metalness: 0.06,
+    bootsLeather: makePBRMaterial(createLeatherPBR('#523219', 634), {
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      metalness: 0.08,
+      vertexColors: true,
       side: THREE.FrontSide,
     }),
   };
 
   const lightBrownHatMat = makePBRMaterial(createLeatherPBR('#a97d52', 620), {
-    normalScale: new THREE.Vector2(0.7, 0.7),
+    normalScale: new THREE.Vector2(0.85, 0.85),
     metalness: 0.04,
   });
   const mediumBrownLeatherMat = makePBRMaterial(createLeatherPBR('#6c4627', 621), {
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.95, 0.95),
     metalness: 0.06,
   });
-  const scarfMat = makePBRMaterial(createLeatherPBR('#8f5d38', 622), {
-    normalScale: new THREE.Vector2(0.65, 0.65),
+  const scarfMat = makeFabricMaterial(createCanvasFabricPBR('#a3201b', 745, 2, 2), {
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    sheen: 0.72,
+    sheenRoughness: 0.62,
+    sheenHex: 0xff8070,
+    side: THREE.DoubleSide,
   });
   const brassMat = makePBRMaterial(createMetalPBR('#d4a44a', 915, 0.2, 0.38), {
     metalness: 0.92,
@@ -493,6 +632,8 @@ export function createOldShatterhandCharacter() {
   let model = null;
   let mixer = null;
   let actions = null;
+  let bandanaTailPivot = null;
+  let bandanaTime = 0;
   let loaded = false;
   let wasGrounded = true;
   let lastAirVelY = 0;
@@ -584,8 +725,9 @@ export function createOldShatterhandCharacter() {
     const neckBone = findBone(model, ['neck']);
     if (neckBone) {
       const bandana = createNeckBandana(scarfMat);
-      alignAttachmentToRootSpace(bandana, neckBone, new THREE.Vector3(0, 0.01, 0.0));
-      neckBone.add(bandana);
+      alignAttachmentToRootSpace(bandana.group, neckBone, new THREE.Vector3(0, 0.012, 0.0));
+      neckBone.add(bandana.group);
+      bandanaTailPivot = bandana.tailPivot;
     }
 
     const spineBone = findBone(model, ['spine2', 'spine1', 'spine']);
@@ -645,6 +787,14 @@ export function createOldShatterhandCharacter() {
 
   function updateAnimation(dt, speedRatio, isGrounded, velY = 0) {
     if (!loaded || !mixer || !actions || !model) return;
+    bandanaTime += dt;
+
+    if (bandanaTailPivot) {
+      const breeze = Math.sin(bandanaTime * (2.6 + speedRatio * 5.0)) * (0.03 + speedRatio * 0.06);
+      const lift = !isGrounded ? clamp(-velY * 0.04, -0.1, 0.25) : 0;
+      bandanaTailPivot.rotation.x = lerp(bandanaTailPivot.rotation.x, -speedRatio * 0.14 - lift - Math.abs(breeze) * 0.5, Math.min(1, dt * 8));
+      bandanaTailPivot.rotation.z = lerp(bandanaTailPivot.rotation.z, breeze, Math.min(1, dt * 7));
+    }
 
     if (!wasGrounded && isGrounded) {
       landingTimer = 0.28;
