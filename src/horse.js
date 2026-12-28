@@ -541,42 +541,6 @@ export function createHorse(preset, x, z, rotY = 0) {
   seatAnchor.position.set(0, 2.34, -0.03);
   modelPivot.add(seatAnchor);
 
-  // Floating "Zzz" sleep indicator sprites (shown only while horse is sleeping)
-  function createZzzSprite(text, size) {
-    const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 64;
-    const ctx = c.getContext('2d');
-    ctx.font = 'bold 46px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = 'rgba(42, 26, 12, 0.72)';
-    ctx.strokeText(text, 32, 34);
-    ctx.fillStyle = '#fff5dc';
-    ctx.fillText(text, 32, 34);
-    const tex = new THREE.CanvasTexture(c);
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(size, size, 1);
-    return sprite;
-  }
-
-  const zzzGroup = new THREE.Group();
-  zzzGroup.position.set(0, 1.55, 1.15);
-  const zzzSprites = [
-    { sprite: createZzzSprite('Z', 0.42), phase: 0.0 },
-    { sprite: createZzzSprite('z', 0.34), phase: 0.33 },
-    { sprite: createZzzSprite('z', 0.28), phase: 0.66 },
-  ];
-  zzzSprites.forEach((z) => zzzGroup.add(z.sprite));
-  root.add(zzzGroup);
-
   // Animation & sleep state (horses in corral start sitting down & sleeping)
   let mixer = null;
   let runAction = null;
@@ -733,26 +697,6 @@ export function createHorse(preset, x, z, rotY = 0) {
       seatBounceTimer = Math.max(0, seatBounceTimer - dt);
     }
 
-    // Update floating "Zzz" sprites while sleeping
-    const showZzz = sleepState === 'sleeping' && sleepBlend > 0.4;
-    zzzGroup.visible = showZzz;
-    if (showZzz) {
-      zzzSprites.forEach((z, idx) => {
-        const p = (idleTime * 0.48 + z.phase) % 1.0;
-        z.sprite.position.set(
-          Math.sin(idleTime * 1.6 + idx * 1.7) * 0.14 + p * 0.22,
-          p * 1.15,
-          Math.cos(idleTime * 1.2 + idx) * 0.08
-        );
-        const fadeIn = clamp(p / 0.18, 0, 1);
-        const fadeOut = clamp((1 - p) / 0.3, 0, 1);
-        z.sprite.material.opacity = fadeIn * fadeOut * 0.9 * sleepBlend;
-        const sc = 0.72 + p * 0.52;
-        const baseSize = idx === 0 ? 0.42 : idx === 1 ? 0.34 : 0.28;
-        z.sprite.scale.set(baseSize * sc, baseSize * sc, 1);
-      });
-    }
-
     if (loaded && mixer && runAction) {
       if (sleepBlend > 0.02) {
         // Folded-leg resting pose while sleeping, smoothly blending back to planted standing pose
@@ -878,7 +822,6 @@ export function createHorse(preset, x, z, rotY = 0) {
     sleepState = 'waking';
     wakeTimer = 0;
     kickJoltTimer = 0.28;
-    zzzGroup.visible = false;
   }
 
   function triggerSeatBounce() {
