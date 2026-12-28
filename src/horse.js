@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=27';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=28';
 
 // Deterministic PRNG
 function mulberry32(seed) {
