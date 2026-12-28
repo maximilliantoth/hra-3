@@ -4,9 +4,6 @@ import { createWesternTown } from './town.js';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
-const startOverlay = document.getElementById('start-overlay');
-const playBtn = document.getElementById('play-btn');
-const hud = document.getElementById('hud');
 
 // --- Renderer ---
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -128,7 +125,7 @@ function spawnDust(x, y, z) {
 
 // --- Input State ---
 const keys = {};
-let isPlaying = false;
+let isPlaying = true;
 let isDragging = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
@@ -187,11 +184,7 @@ canvas.addEventListener(
   { passive: true }
 );
 
-playBtn.addEventListener('click', () => {
-  isPlaying = true;
-  startOverlay.classList.add('hidden');
-  hud.classList.remove('hidden');
-});
+// Starts immediately into gameplay without title overlay
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
