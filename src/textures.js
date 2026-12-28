@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 
+let globalMaxAnisotropy = 4;
+
+export function setTextureAnisotropy(value) {
+  globalMaxAnisotropy = Math.max(1, Math.min(16, value || 4));
+}
+
 // Deterministic pseudo-random helper so textures look consistent across loads
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -19,60 +25,149 @@ function makeCanvas(w, h) {
   return c;
 }
 
+// Convert a grayscale height canvas into a tileable tangent-space normal map
+function heightCanvasToNormalCanvas(heightCanvas, strength = 2.5, wrap = true) {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d');
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+  const outCanvas = makeCanvas(w, h);
+  const outCtx = outCanvas.getContext('2d');
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+
+  const sample = (x, y) => {
+    const sx = wrap ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x));
+    const sy = wrap ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y));
+    return srcData[(sy * w + sx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // 3x3 Sobel kernel
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dX = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dY = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+
+      let nx = -dX;
+      let ny = -dY;
+      let nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1.0;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
+function finalizeTexture(canvas, { isColor = false, repeatX = 1, repeatY = 1, wrapS = THREE.RepeatWrapping, wrapT = THREE.RepeatWrapping } = {}) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = wrapS;
+  tex.wrapT = wrapT;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = globalMaxAnisotropy;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength = 2.6, repeatX = 1, repeatY = 1, wrapS = THREE.RepeatWrapping, wrapT = THREE.RepeatWrapping, wrapNormal = true }) {
+  const opts = { repeatX, repeatY, wrapS, wrapT };
+  const result = {
+    map: finalizeTexture(colorCanvas, { ...opts, isColor: true }),
+    normalMap: finalizeTexture(heightCanvasToNormalCanvas(heightCanvas, normalStrength, wrapNormal), { ...opts, isColor: false }),
+    roughnessMap: finalizeTexture(roughCanvas, { ...opts, isColor: false }),
+  };
+  if (aoCanvas) {
+    result.aoMap = finalizeTexture(aoCanvas, { ...opts, isColor: false });
+  }
+  return result;
+}
+
+// --- 1. Sand & Gravel Terrain PBR ---
 export function createSandGravelTextures() {
   const size = 512;
   const colorCanvas = makeCanvas(size, size);
-  const bumpCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
   const cCtx = colorCanvas.getContext('2d');
-  const bCtx = bumpCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
   const rand = mulberry32(101);
 
   // Warm sun-baked sand base
   cCtx.fillStyle = '#cfa876';
   cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  // Sand is very matte (~0.92-0.98)
+  rCtx.fillStyle = '#ebebeb';
+  rCtx.fillRect(0, 0, size, size);
 
   // Soft wind-blown sand ripples
   for (let i = 0; i < 42; i++) {
     const y = rand() * size;
-    const h = 8 + rand() * 20;
+    const h = 10 + rand() * 22;
+    const isRidge = rand() > 0.5;
     const g = cCtx.createLinearGradient(0, y, 0, y + h);
     g.addColorStop(0, 'rgba(232, 200, 152, 0.0)');
-    g.addColorStop(0.5, rand() > 0.5 ? 'rgba(238, 209, 163, 0.24)' : 'rgba(162, 121, 74, 0.22)');
+    g.addColorStop(0.5, isRidge ? 'rgba(238, 209, 163, 0.24)' : 'rgba(162, 121, 74, 0.22)');
     g.addColorStop(1, 'rgba(232, 200, 152, 0.0)');
     cCtx.fillStyle = g;
     cCtx.fillRect(0, y, size, h);
 
-    const bg = bCtx.createLinearGradient(0, y, 0, y + h);
-    bg.addColorStop(0, 'rgba(128,128,128,0)');
-    bg.addColorStop(0.5, 'rgba(175,175,175,0.35)');
-    bg.addColorStop(1, 'rgba(128,128,128,0)');
-    bCtx.fillStyle = bg;
-    bCtx.fillRect(0, y, size, h);
+    const hg = hCtx.createLinearGradient(0, y, 0, y + h);
+    hg.addColorStop(0, 'rgba(128,128,128,0)');
+    hg.addColorStop(0.5, isRidge ? 'rgba(205,205,205,0.45)' : 'rgba(65,65,65,0.42)');
+    hg.addColorStop(1, 'rgba(128,128,128,0)');
+    hCtx.fillStyle = hg;
+    hCtx.fillRect(0, y, size, h);
   }
 
-  // Fine sand grain noise
-  for (let i = 0; i < 9000; i++) {
+  // Fine sand grain noise (subtle glints in roughness map)
+  for (let i = 0; i < 9500; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const r = 0.6 + rand() * 1.4;
     const v = rand();
     if (v > 0.6) {
       cCtx.fillStyle = `rgba(242, 219, 179, ${0.15 + rand() * 0.25})`;
-      bCtx.fillStyle = 'rgba(210, 210, 210, 0.35)';
+      hCtx.fillStyle = 'rgba(215, 215, 215, 0.36)';
+      // Occasional quartz grain catches a tiny specular glint
+      rCtx.fillStyle = v > 0.94 ? 'rgba(130, 130, 130, 0.55)' : 'rgba(238, 238, 238, 0.3)';
     } else if (v > 0.25) {
       cCtx.fillStyle = `rgba(155, 114, 68, ${0.15 + rand() * 0.25})`;
-      bCtx.fillStyle = 'rgba(85, 85, 85, 0.35)';
+      hCtx.fillStyle = 'rgba(85, 85, 85, 0.36)';
+      rCtx.fillStyle = 'rgba(248, 248, 248, 0.35)';
     } else {
       cCtx.fillStyle = `rgba(120, 92, 62, ${0.18 + rand() * 0.22})`;
-      bCtx.fillStyle = 'rgba(65, 65, 65, 0.4)';
+      hCtx.fillStyle = 'rgba(60, 60, 60, 0.42)';
+      rCtx.fillStyle = 'rgba(255, 255, 255, 0.4)';
     }
     cCtx.fillRect(x, y, r, r);
-    bCtx.fillRect(x, y, r, r);
+    hCtx.fillRect(x, y, r, r);
+    rCtx.fillRect(x, y, r, r);
   }
 
-  // Scattered gravel pebbles
+  // Scattered gravel pebbles (slightly smoother than dry sand)
   for (let i = 0; i < 1100; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -90,87 +185,149 @@ export function createSandGravelTextures() {
     cCtx.fill();
     cCtx.restore();
 
-    bCtx.save();
-    bCtx.translate(x, y);
-    bCtx.rotate(angle);
-    bCtx.fillStyle = `rgba(${180 + Math.floor(rand() * 65)}, ${180 + Math.floor(rand() * 65)}, ${180 + Math.floor(rand() * 65)}, 0.75)`;
-    bCtx.beginPath();
-    bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    bCtx.fill();
-    bCtx.restore();
+    hCtx.save();
+    hCtx.translate(x, y);
+    hCtx.rotate(angle);
+    const hVal = 195 + Math.floor(rand() * 60);
+    hCtx.fillStyle = `rgba(${hVal}, ${hVal}, ${hVal}, 0.85)`;
+    hCtx.beginPath();
+    hCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    hCtx.fill();
+    hCtx.restore();
+
+    rCtx.save();
+    rCtx.translate(x, y);
+    rCtx.rotate(angle);
+    const rVal = 165 + Math.floor(rand() * 45);
+    rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.8)`;
+    rCtx.beginPath();
+    rCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    rCtx.fill();
+    rCtx.restore();
   }
 
-  const map = new THREE.CanvasTexture(colorCanvas);
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  [map, bumpMap].forEach((tex) => {
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(36, 36);
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 2.8,
+    repeatX: 36,
+    repeatY: 36,
   });
-  map.colorSpace = THREE.SRGBColorSpace;
-  return { map, bumpMap };
 }
 
-export function createRoadGravelTexture() {
+// --- 2. Compacted Dirt & Gravel Road PBR ---
+export function createRoadGravelPBR() {
   const w = 512;
   const h = 512;
-  const canvas = makeCanvas(w, h);
-  const ctx = canvas.getContext('2d');
+  const colorCanvas = makeCanvas(w, h);
+  const heightCanvas = makeCanvas(w, h);
+  const roughCanvas = makeCanvas(w, h);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
   const rand = mulberry32(202);
 
-  // Darker compacted dusty dirt & gravel for the main street
-  ctx.fillStyle = '#b48b5d';
-  ctx.fillRect(0, 0, w, h);
+  cCtx.fillStyle = '#b48b5d';
+  cCtx.fillRect(0, 0, w, h);
+  hCtx.fillStyle = '#888888';
+  hCtx.fillRect(0, 0, w, h);
+  rCtx.fillStyle = '#e5e5e5';
+  rCtx.fillRect(0, 0, w, h);
 
-  // Subtle wagon wheel ruts running along V
+  // Subtle wagon wheel ruts running along V (depressed in height, slightly smoother/compacted)
   const rutPositions = [0.28, 0.36, 0.64, 0.72];
   rutPositions.forEach((p) => {
     const cx = p * w;
-    const grad = ctx.createLinearGradient(cx - 22, 0, cx + 22, 0);
+    const grad = cCtx.createLinearGradient(cx - 24, 0, cx + 24, 0);
     grad.addColorStop(0, 'rgba(120, 86, 52, 0)');
-    grad.addColorStop(0.5, 'rgba(110, 78, 45, 0.42)');
+    grad.addColorStop(0.5, 'rgba(102, 72, 42, 0.45)');
     grad.addColorStop(1, 'rgba(120, 86, 52, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(cx - 22, 0, 44, h);
+    cCtx.fillStyle = grad;
+    cCtx.fillRect(cx - 24, 0, 48, h);
+
+    const hGrad = hCtx.createLinearGradient(cx - 24, 0, cx + 24, 0);
+    hGrad.addColorStop(0, 'rgba(136,136,136,0)');
+    hGrad.addColorStop(0.5, 'rgba(35,35,35,0.85)');
+    hGrad.addColorStop(1, 'rgba(136,136,136,0)');
+    hCtx.fillStyle = hGrad;
+    hCtx.fillRect(cx - 24, 0, 48, h);
+
+    const rGrad = rCtx.createLinearGradient(cx - 24, 0, cx + 24, 0);
+    rGrad.addColorStop(0, 'rgba(229,229,229,0)');
+    rGrad.addColorStop(0.5, 'rgba(182,182,182,0.75)');
+    rGrad.addColorStop(1, 'rgba(229,229,229,0)');
+    rCtx.fillStyle = rGrad;
+    rCtx.fillRect(cx - 24, 0, 48, h);
   });
 
   // Soft edges blending into sand
-  const leftEdge = ctx.createLinearGradient(0, 0, 68, 0);
+  const leftEdge = cCtx.createLinearGradient(0, 0, 68, 0);
   leftEdge.addColorStop(0, 'rgba(207, 168, 118, 0.95)');
   leftEdge.addColorStop(1, 'rgba(207, 168, 118, 0)');
-  ctx.fillStyle = leftEdge;
-  ctx.fillRect(0, 0, 68, h);
+  cCtx.fillStyle = leftEdge;
+  cCtx.fillRect(0, 0, 68, h);
 
-  const rightEdge = ctx.createLinearGradient(w - 68, 0, w, 0);
+  const rightEdge = cCtx.createLinearGradient(w - 68, 0, w, 0);
   rightEdge.addColorStop(0, 'rgba(207, 168, 118, 0)');
   rightEdge.addColorStop(1, 'rgba(207, 168, 118, 0.95)');
-  ctx.fillStyle = rightEdge;
-  ctx.fillRect(w - 68, 0, 68, h);
+  cCtx.fillStyle = rightEdge;
+  cCtx.fillRect(w - 68, 0, 68, h);
 
   // Gravel stones
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 1800; i++) {
     const x = rand() * w;
     const y = rand() * h;
     const r = 0.8 + rand() * 3.1;
+    const angle = rand() * Math.PI;
     const shade = 82 + Math.floor(rand() * 90);
-    ctx.fillStyle = `rgba(${shade + 22}, ${shade + 8}, ${shade - 12}, ${0.35 + rand() * 0.4})`;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * 0.72, rand() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
+
+    cCtx.fillStyle = `rgba(${shade + 22}, ${shade + 8}, ${shade - 12}, ${0.35 + rand() * 0.4})`;
+    cCtx.beginPath();
+    cCtx.ellipse(x, y, r, r * 0.72, angle, 0, Math.PI * 2);
+    cCtx.fill();
+
+    const hVal = 175 + Math.floor(rand() * 75);
+    hCtx.fillStyle = `rgba(${hVal}, ${hVal}, ${hVal}, 0.8)`;
+    hCtx.beginPath();
+    hCtx.ellipse(x, y, r, r * 0.72, angle, 0, Math.PI * 2);
+    hCtx.fill();
+
+    const rVal = 160 + Math.floor(rand() * 55);
+    rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.7)`;
+    rCtx.beginPath();
+    rCtx.ellipse(x, y, r, r * 0.72, angle, 0, Math.PI * 2);
+    rCtx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 10);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 3.2,
+    repeatX: 1,
+    repeatY: 10,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.RepeatWrapping,
+    wrapNormal: false,
+  });
 }
 
-export function createWoodPlankTexture(baseHex, seed = 1, vertical = false, repeatX = 1, repeatY = 1) {
+export function createRoadGravelTexture() {
+  return createRoadGravelPBR().map;
+}
+
+// --- 3. Weathered Wood Planks PBR (map + normal + roughness + AO) ---
+export function createWoodPlankPBR(baseHex, seed = 1, vertical = false, repeatX = 1, repeatY = 1) {
   const size = 256;
-  const canvas = makeCanvas(size, size);
-  const ctx = canvas.getContext('2d');
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
   const rand = mulberry32(seed * 997 + 13);
 
   const base = new THREE.Color(baseHex);
@@ -178,8 +335,14 @@ export function createWoodPlankTexture(baseHex, seed = 1, vertical = false, repe
   const g0 = Math.round(base.g * 255);
   const b0 = Math.round(base.b * 255);
 
-  ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
-  ctx.fillRect(0, 0, size, size);
+  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#909090';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#ffffff';
+  aCtx.fillRect(0, 0, size, size);
 
   const plankCount = 8;
   const step = size / plankCount;
@@ -189,72 +352,156 @@ export function createWoodPlankTexture(baseHex, seed = 1, vertical = false, repe
     const pr = Math.max(0, Math.min(255, r0 + shift));
     const pg = Math.max(0, Math.min(255, g0 + shift));
     const pb = Math.max(0, Math.min(255, b0 + shift));
-    ctx.fillStyle = `rgb(${pr},${pg},${pb})`;
+    const hShift = 135 + Math.floor((rand() - 0.5) * 40);
+    const rShift = 198 + Math.floor((rand() - 0.5) * 32);
+
+    cCtx.fillStyle = `rgb(${pr},${pg},${pb})`;
+    hCtx.fillStyle = `rgb(${hShift},${hShift},${hShift})`;
+    rCtx.fillStyle = `rgb(${rShift},${rShift},${rShift})`;
     if (vertical) {
-      ctx.fillRect(i * step, 0, step, size);
+      cCtx.fillRect(i * step, 0, step, size);
+      hCtx.fillRect(i * step, 0, step, size);
+      rCtx.fillRect(i * step, 0, step, size);
     } else {
-      ctx.fillRect(0, i * step, size, step);
+      cCtx.fillRect(0, i * step, size, step);
+      hCtx.fillRect(0, i * step, size, step);
+      rCtx.fillRect(0, i * step, size, step);
     }
 
-    // Fine wood grain streaks
-    for (let g = 0; g < 18; g++) {
+    // Fine wood grain streaks across color, height, and roughness
+    for (let g = 0; g < 22; g++) {
       const alpha = 0.05 + rand() * 0.1;
-      ctx.strokeStyle = rand() > 0.5 ? `rgba(255,240,210,${alpha})` : `rgba(25,14,6,${alpha + 0.05})`;
-      ctx.lineWidth = 0.8 + rand() * 1.4;
+      const isLight = rand() > 0.5;
+      cCtx.strokeStyle = isLight ? `rgba(255,240,210,${alpha})` : `rgba(25,14,6,${alpha + 0.05})`;
+      hCtx.strokeStyle = isLight ? 'rgba(210,210,210,0.28)' : 'rgba(68,68,68,0.34)';
+      rCtx.strokeStyle = isLight ? 'rgba(170,170,170,0.32)' : 'rgba(242,242,242,0.32)';
+      const lw = 0.8 + rand() * 1.6;
+      cCtx.lineWidth = lw;
+      hCtx.lineWidth = lw;
+      rCtx.lineWidth = lw;
+
+      const drawGrain = (ctx) => {
+        ctx.beginPath();
+        if (vertical) {
+          const x = i * step + rand() * step;
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + (rand() - 0.5) * 4, size);
+        } else {
+          const y = i * step + rand() * step;
+          ctx.moveTo(0, y);
+          ctx.lineTo(size, y + (rand() - 0.5) * 4);
+        }
+        ctx.stroke();
+      };
+      drawGrain(cCtx);
+      drawGrain(hCtx);
+      drawGrain(rCtx);
+    }
+
+    // Occasional wood knot
+    if (rand() > 0.45) {
+      const kx = vertical ? i * step + (0.25 + rand() * 0.5) * step : rand() * size;
+      const ky = vertical ? rand() * size : i * step + (0.25 + rand() * 0.5) * step;
+      const kr = 2.5 + rand() * 3.5;
+      cCtx.fillStyle = 'rgba(28,15,6,0.38)';
+      cCtx.beginPath();
+      cCtx.ellipse(kx, ky, vertical ? kr * 0.65 : kr * 1.4, vertical ? kr * 1.4 : kr * 0.65, 0, 0, Math.PI * 2);
+      cCtx.fill();
+
+      hCtx.fillStyle = 'rgba(42,42,42,0.65)';
+      hCtx.beginPath();
+      hCtx.ellipse(kx, ky, vertical ? kr * 0.65 : kr * 1.4, vertical ? kr * 1.4 : kr * 0.65, 0, 0, Math.PI * 2);
+      hCtx.fill();
+    }
+
+    // Subtle nail dots near plank edges
+    cCtx.fillStyle = 'rgba(28, 22, 18, 0.55)';
+    hCtx.fillStyle = 'rgba(30, 30, 30, 0.7)';
+    [0.12, 0.88].forEach((t) => {
+      const nx = vertical ? i * step + step * 0.25 : t * size;
+      const ny = vertical ? t * size : i * step + step * 0.25;
+      const nx2 = vertical ? i * step + step * 0.75 : t * size;
+      const ny2 = vertical ? t * size : i * step + step * 0.75;
+      cCtx.fillRect(nx - 1, ny - 1, 2, 2);
+      cCtx.fillRect(nx2 - 1, ny2 - 1, 2, 2);
+      hCtx.fillRect(nx - 1, ny - 1, 2, 2);
+      hCtx.fillRect(nx2 - 1, ny2 - 1, 2, 2);
+    });
+
+    // Deep plank seam (color + height + roughness + AO)
+    const drawSeam = (ctx, strokeStyle, width) => {
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = width;
       ctx.beginPath();
       if (vertical) {
-        const x = i * step + rand() * step;
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x + (rand() - 0.5) * 4, size);
+        ctx.moveTo(i * step, 0);
+        ctx.lineTo(i * step, size);
       } else {
-        const y = i * step + rand() * step;
-        ctx.moveTo(0, y);
-        ctx.lineTo(size, y + (rand() - 0.5) * 4);
+        ctx.moveTo(0, i * step);
+        ctx.lineTo(size, i * step);
       }
       ctx.stroke();
-    }
-
-    // Plank seam
-    ctx.strokeStyle = 'rgba(20, 12, 6, 0.58)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (vertical) {
-      ctx.moveTo(i * step, 0);
-      ctx.lineTo(i * step, size);
-    } else {
-      ctx.moveTo(0, i * step);
-      ctx.lineTo(size, i * step);
-    }
-    ctx.stroke();
+    };
+    drawSeam(cCtx, 'rgba(20, 12, 6, 0.62)', 2.4);
+    drawSeam(hCtx, 'rgba(10, 10, 10, 0.95)', 3.2);
+    drawSeam(rCtx, 'rgba(255, 255, 255, 0.9)', 3.0);
+    drawSeam(aCtx, 'rgba(65, 65, 65, 0.85)', 4.5);
   }
 
-  // Slight dusty bottom weathering
-  const dust = ctx.createLinearGradient(0, size * 0.65, 0, size);
+  // Slight dusty bottom weathering (matte roughness)
+  const dust = cCtx.createLinearGradient(0, size * 0.65, 0, size);
   dust.addColorStop(0, 'rgba(196, 158, 108, 0)');
   dust.addColorStop(1, 'rgba(196, 158, 108, 0.16)');
-  ctx.fillStyle = dust;
-  ctx.fillRect(0, size * 0.65, size, size * 0.35);
+  cCtx.fillStyle = dust;
+  cCtx.fillRect(0, size * 0.65, size, size * 0.35);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeatX, repeatY);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const dustR = rCtx.createLinearGradient(0, size * 0.65, 0, size);
+  dustR.addColorStop(0, 'rgba(248, 248, 248, 0)');
+  dustR.addColorStop(1, 'rgba(248, 248, 248, 0.5)');
+  rCtx.fillStyle = dustR;
+  rCtx.fillRect(0, size * 0.65, size, size * 0.35);
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    aoCanvas,
+    normalStrength: 3.0,
+    repeatX,
+    repeatY,
+  });
 }
 
-export function createStoneTexture(baseHex = '#b8946e', seed = 42) {
+export function createWoodPlankTexture(baseHex, seed = 1, vertical = false, repeatX = 1, repeatY = 1) {
+  return createWoodPlankPBR(baseHex, seed, vertical, repeatX, repeatY).map;
+}
+
+// --- 4. Stone / Masonry PBR ---
+export function createStonePBR(baseHex = '#b8946e', seed = 42, repeatX = 2, repeatY = 2) {
   const size = 256;
-  const canvas = makeCanvas(size, size);
-  const ctx = canvas.getContext('2d');
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
   const rand = mulberry32(seed);
   const base = new THREE.Color(baseHex);
   const r0 = Math.round(base.r * 255);
   const g0 = Math.round(base.g * 255);
   const b0 = Math.round(base.b * 255);
 
-  ctx.fillStyle = `rgb(${Math.max(0, r0 - 30)},${Math.max(0, g0 - 30)},${Math.max(0, b0 - 25)})`;
-  ctx.fillRect(0, 0, size, size);
+  // Recessed mortar background
+  cCtx.fillStyle = `rgb(${Math.max(0, r0 - 38)},${Math.max(0, g0 - 38)},${Math.max(0, b0 - 32)})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#202020';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#f5f5f5';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#606060';
+  aCtx.fillRect(0, 0, size, size);
 
   const rows = 8;
   const rowH = size / rows;
@@ -264,31 +511,79 @@ export function createStoneTexture(baseHex = '#b8946e', seed = 42) {
     const offset = (r % 2) * (colW / 2);
     for (let c = -1; c <= cols; c++) {
       const shift = Math.floor((rand() - 0.5) * 32);
-      ctx.fillStyle = `rgb(${Math.min(255, Math.max(0, r0 + shift))},${Math.min(255, Math.max(0, g0 + shift))},${Math.min(255, Math.max(0, b0 + shift))})`;
-      ctx.fillRect(c * colW + offset + 2, r * rowH + 2, colW - 4, rowH - 4);
+      const bx = c * colW + offset + 2.5;
+      const by = r * rowH + 2.5;
+      const bw = colW - 5;
+      const bh = rowH - 5;
+
+      cCtx.fillStyle = `rgb(${Math.min(255, Math.max(0, r0 + shift))},${Math.min(255, Math.max(0, g0 + shift))},${Math.min(255, Math.max(0, b0 + shift))})`;
+      cCtx.fillRect(bx, by, bw, bh);
+
+      const hVal = 175 + Math.floor((rand() - 0.5) * 50);
+      hCtx.fillStyle = `rgb(${hVal},${hVal},${hVal})`;
+      hCtx.fillRect(bx, by, bw, bh);
+
+      const rVal = 205 + Math.floor((rand() - 0.5) * 35);
+      rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+      rCtx.fillRect(bx, by, bw, bh);
+
+      aCtx.fillStyle = '#f4f4f4';
+      aCtx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  // Granular stone pitting
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s = 0.8 + rand() * 1.8;
+    const bright = rand() > 0.5;
+    cCtx.fillStyle = bright ? 'rgba(255,245,230,0.08)' : 'rgba(20,14,10,0.12)';
+    cCtx.fillRect(x, y, s, s);
+    hCtx.fillStyle = bright ? 'rgba(230,230,230,0.28)' : 'rgba(55,55,55,0.34)';
+    hCtx.fillRect(x, y, s, s);
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    aoCanvas,
+    normalStrength: 4.0,
+    repeatX,
+    repeatY,
+  });
 }
 
-export function createRoofTexture(baseHex = '#5b3f2b', seed = 77) {
+export function createStoneTexture(baseHex = '#b8946e', seed = 42) {
+  return createStonePBR(baseHex, seed).map;
+}
+
+// --- 5. Roof Shingles PBR ---
+export function createRoofPBR(baseHex = '#5b3f2b', seed = 77, repeatX = 2, repeatY = 2) {
   const size = 256;
-  const canvas = makeCanvas(size, size);
-  const ctx = canvas.getContext('2d');
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
   const rand = mulberry32(seed);
   const base = new THREE.Color(baseHex);
   const r0 = Math.round(base.r * 255);
   const g0 = Math.round(base.g * 255);
   const b0 = Math.round(base.b * 255);
 
-  ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
-  ctx.fillRect(0, 0, size, size);
+  cCtx.fillStyle = `rgb(${Math.max(0, r0 - 20)},${Math.max(0, g0 - 20)},${Math.max(0, b0 - 18)})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#242424';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#e0e0e0';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#888888';
+  aCtx.fillRect(0, 0, size, size);
 
   const rows = 10;
   const rowH = size / rows;
@@ -297,18 +592,612 @@ export function createRoofTexture(baseHex = '#5b3f2b', seed = 77) {
     const colW = size / cols;
     const off = (r % 2) * (colW * 0.5);
     for (let c = -1; c <= cols; c++) {
-      const s = Math.floor((rand() - 0.5) * 26);
-      ctx.fillStyle = `rgb(${Math.max(0, Math.min(255, r0 + s))},${Math.max(0, Math.min(255, g0 + s))},${Math.max(0, Math.min(255, b0 + s))})`;
-      ctx.fillRect(c * colW + off + 1, r * rowH + 1, colW - 2, rowH - 2);
+      const s = Math.floor((rand() - 0.5) * 28);
+      const sx = c * colW + off + 1;
+      const sy = r * rowH + 1;
+      const sw = colW - 2;
+      const sh = rowH - 2;
+
+      cCtx.fillStyle = `rgb(${Math.max(0, Math.min(255, r0 + s))},${Math.max(0, Math.min(255, g0 + s))},${Math.max(0, Math.min(255, b0 + s))})`;
+      cCtx.fillRect(sx, sy, sw, sh);
+
+      // Sloped height gradient per shingle for overlapping depth
+      const hg = hCtx.createLinearGradient(0, sy, 0, sy + sh);
+      hg.addColorStop(0, '#787878');
+      hg.addColorStop(1, '#efefef');
+      hCtx.fillStyle = hg;
+      hCtx.fillRect(sx, sy, sw, sh);
+
+      const rv = 190 + Math.floor((rand() - 0.5) * 40);
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.fillRect(sx, sy, sw, sh);
+
+      const ag = aCtx.createLinearGradient(0, sy, 0, sy + sh);
+      ag.addColorStop(0, '#8e8e8e');
+      ag.addColorStop(0.35, '#ffffff');
+      ag.addColorStop(1, '#f4f4f4');
+      aCtx.fillStyle = ag;
+      aCtx.fillRect(sx, sy, sw, sh);
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    aoCanvas,
+    normalStrength: 3.8,
+    repeatX,
+    repeatY,
+  });
+}
+
+export function createRoofTexture(baseHex = '#5b3f2b', seed = 77) {
+  return createRoofPBR(baseHex, seed).map;
+}
+
+// --- 6. Striped Awning Fabric PBR ---
+export function createStripedAwningPBR(colorA = '#8c3728', colorB = '#e8d7b6') {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+
+  const stripes = 8;
+  const sw = size / stripes;
+  for (let i = 0; i < stripes; i++) {
+    cCtx.fillStyle = i % 2 === 0 ? colorA : colorB;
+    cCtx.fillRect(i * sw, 0, sw, size);
+  }
+  cCtx.fillStyle = 'rgba(214, 178, 130, 0.14)';
+  cCtx.fillRect(0, 0, size, size);
+
+  // Woven canvas cross-hatch height & matte roughness
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dcdcdc';
+  rCtx.fillRect(0, 0, size, size);
+  for (let i = 0; i < size; i += 4) {
+    hCtx.fillStyle = i % 8 === 0 ? 'rgba(210,210,210,0.45)' : 'rgba(65,65,65,0.4)';
+    hCtx.fillRect(0, i, size, 2);
+    hCtx.fillStyle = i % 8 === 0 ? 'rgba(65,65,65,0.35)' : 'rgba(210,210,210,0.35)';
+    hCtx.fillRect(i, 0, 2, size);
+    rCtx.fillStyle = 'rgba(248,248,248,0.22)';
+    rCtx.fillRect(0, i, size, 2);
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 1.8,
+  });
+}
+
+export function createStripedAwningTexture(colorA = '#8c3728', colorB = '#e8d7b6') {
+  return createStripedAwningPBR(colorA, colorB).map;
+}
+
+// --- 7. Buckskin / Suede PBR (Character Coat, Trousers, Fringes) ---
+export function createBuckskinPBR(baseHex = '#c2955e', seed = 501) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  const base = new THREE.Color(baseHex);
+  const r0 = Math.round(base.r * 255);
+  const g0 = Math.round(base.g * 255);
+  const b0 = Math.round(base.b * 255);
+
+  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dedede';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Soft suede blotches
+  for (let i = 0; i < 60; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 14 + rand() * 34;
+    const gr = cCtx.createRadialGradient(x, y, 0, x, y, rad);
+    const bright = rand() > 0.5;
+    gr.addColorStop(0, bright ? 'rgba(255,235,205,0.08)' : 'rgba(60,36,16,0.08)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = gr;
+    cCtx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+
+  // Fine suede nap & micro-pores
+  for (let i = 0; i < 5500; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s = 0.8 + rand() * 1.3;
+    const v = rand();
+    cCtx.fillStyle = v > 0.5 ? 'rgba(255,240,210,0.07)' : 'rgba(40,24,10,0.09)';
+    cCtx.fillRect(x, y, s, s);
+    hCtx.fillStyle = v > 0.5 ? 'rgba(205,205,205,0.35)' : 'rgba(60,60,60,0.35)';
+    hCtx.fillRect(x, y, s, s);
+    rCtx.fillStyle = v > 0.5 ? 'rgba(248,248,248,0.4)' : 'rgba(198,198,198,0.35)';
+    rCtx.fillRect(x, y, s, s);
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 1.5,
+  });
+}
+
+// --- 8. Smooth / Worn Leather PBR (Boots, Belt, Holster, Hatband) ---
+export function createLeatherPBR(baseHex = '#3b2314', seed = 601) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  const base = new THREE.Color(baseHex);
+  const r0 = Math.round(base.r * 255);
+  const g0 = Math.round(base.g * 255);
+  const b0 = Math.round(base.b * 255);
+
+  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  // Worn leather has a subtle sheen (~0.55-0.75)
+  rCtx.fillStyle = '#a2a2a2';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Pebbled leather grain
+  for (let i = 0; i < 3200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 1.0 + rand() * 1.8;
+    cCtx.fillStyle = rand() > 0.5 ? 'rgba(255,215,175,0.06)' : 'rgba(10,5,2,0.12)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, r, 0, Math.PI * 2);
+    cCtx.fill();
+
+    hCtx.fillStyle = rand() > 0.45 ? 'rgba(195,195,195,0.38)' : 'rgba(55,55,55,0.42)';
+    hCtx.beginPath();
+    hCtx.arc(x, y, r, 0, Math.PI * 2);
+    hCtx.fill();
+  }
+
+  // Subtle crease / scuff lines (smoother where rubbed)
+  for (let i = 0; i < 45; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 10 + rand() * 28;
+    const ang = rand() * Math.PI * 2;
+    rCtx.strokeStyle = 'rgba(120,120,120,0.4)';
+    rCtx.lineWidth = 1.2;
+    rCtx.beginPath();
+    rCtx.moveTo(x, y);
+    rCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    rCtx.stroke();
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 1.9,
+  });
+}
+
+// --- 9. Woven Canvas / Cloth PBR (Shirt, Bandana, Wagon Cover) ---
+export function createCanvasFabricPBR(baseHex = '#e6d4b3', seed = 701, repeatX = 2, repeatY = 2) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = baseHex;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dedede';
+  rCtx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 4) {
+    cCtx.fillStyle = y % 8 === 0 ? 'rgba(255,250,240,0.06)' : 'rgba(30,20,10,0.06)';
+    cCtx.fillRect(0, y, size, 2);
+    hCtx.fillStyle = y % 8 === 0 ? 'rgba(200,200,200,0.45)' : 'rgba(65,65,65,0.42)';
+    hCtx.fillRect(0, y, size, 2);
+  }
+  for (let x = 0; x < size; x += 4) {
+    cCtx.fillStyle = x % 8 === 0 ? 'rgba(30,20,10,0.05)' : 'rgba(255,250,240,0.05)';
+    cCtx.fillRect(x, 0, 2, size);
+    hCtx.fillStyle = x % 8 === 0 ? 'rgba(65,65,65,0.38)' : 'rgba(200,200,200,0.38)';
+    hCtx.fillRect(x, 0, 2, size);
+  }
+  // Subtle dust/fade variation
+  for (let i = 0; i < 40; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 18 + rand() * 36;
+    const g = cCtx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, 'rgba(180,145,100,0.06)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = g;
+    cCtx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 1.6,
+    repeatX,
+    repeatY,
+  });
+}
+
+// --- 10. Stratified Desert Rock / Mesa PBR ---
+export function createDesertRockPBR(baseHex = '#b16d47', seed = 801, repeatX = 2, repeatY = 2) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  const base = new THREE.Color(baseHex);
+  const r0 = Math.round(base.r * 255);
+  const g0 = Math.round(base.g * 255);
+  const b0 = Math.round(base.b * 255);
+
+  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#ebebeb';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Horizontal sedimentary rock strata
+  let y = 0;
+  while (y < size) {
+    const bh = 6 + rand() * 18;
+    const shift = Math.floor((rand() - 0.5) * 44);
+    cCtx.fillStyle = `rgb(${Math.max(0, Math.min(255, r0 + shift))},${Math.max(0, Math.min(255, g0 + Math.floor(shift * 0.75)))},${Math.max(0, Math.min(255, b0 + Math.floor(shift * 0.6)))})`;
+    cCtx.fillRect(0, y, size, bh);
+
+    const hv = 85 + Math.floor(rand() * 120);
+    hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    hCtx.fillRect(0, y, size, bh);
+
+    const rv = 205 + Math.floor(rand() * 45);
+    rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    rCtx.fillRect(0, y, size, bh);
+    y += bh;
+  }
+
+  // Rock crevices & speckles
+  for (let i = 0; i < 1800; i++) {
+    const px = rand() * size;
+    const py = rand() * size;
+    const s = 1 + rand() * 2.5;
+    cCtx.fillStyle = rand() > 0.5 ? 'rgba(255,220,185,0.08)' : 'rgba(40,20,10,0.14)';
+    cCtx.fillRect(px, py, s, s);
+    hCtx.fillStyle = rand() > 0.5 ? 'rgba(235,235,235,0.32)' : 'rgba(35,35,35,0.4)';
+    hCtx.fillRect(px, py, s, s);
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 3.6,
+    repeatX,
+    repeatY,
+  });
+}
+
+// --- 11. Saguaro Cactus Pleated Skin PBR ---
+export function createCactusPBR(seed = 851) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  // Neutral white-ish base so InstancedMesh instanceColor tints naturally
+  cCtx.fillStyle = '#e8e8e8';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  // Waxy desert cactus sheen
+  rCtx.fillStyle = '#bebebe';
+  rCtx.fillRect(0, 0, size, size);
+
+  const ribs = 16;
+  const rw = size / ribs;
+  for (let i = 0; i < ribs; i++) {
+    const x0 = i * rw;
+    const cg = cCtx.createLinearGradient(x0, 0, x0 + rw, 0);
+    cg.addColorStop(0, '#c8c8c8');
+    cg.addColorStop(0.5, '#f5f5f5');
+    cg.addColorStop(1, '#c8c8c8');
+    cCtx.fillStyle = cg;
+    cCtx.fillRect(x0, 0, rw, size);
+
+    const hg = hCtx.createLinearGradient(x0, 0, x0 + rw, 0);
+    hg.addColorStop(0, '#2c2c2c');
+    hg.addColorStop(0.5, '#f0f0f0');
+    hg.addColorStop(1, '#2c2c2c');
+    hCtx.fillStyle = hg;
+    hCtx.fillRect(x0, 0, rw, size);
+
+    // Subtle spine tufts along rib ridges
+    for (let y = 12; y < size; y += 22) {
+      const sy = y + (rand() - 0.5) * 4;
+      cCtx.fillStyle = 'rgba(255, 244, 210, 0.75)';
+      cCtx.fillRect(x0 + rw * 0.5 - 1, sy, 2, 2);
+      hCtx.fillStyle = '#ffffff';
+      hCtx.fillRect(x0 + rw * 0.5 - 1, sy, 2, 2);
+    }
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 2.8,
+  });
+}
+
+// --- 12. Brushed Metal PBR (Brass, Iron, Steel) ---
+export function createMetalPBR(baseHex = '#d9a74a', seed = 901, minRough = 0.25, maxRough = 0.55) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = baseHex;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+
+  const midR = Math.round(((minRough + maxRough) * 0.5) * 255);
+  rCtx.fillStyle = `rgb(${midR},${midR},${midR})`;
+  rCtx.fillRect(0, 0, size, size);
+
+  // Fine horizontal brushed streaks & micro-scratches
+  for (let i = 0; i < 420; i++) {
+    const y = rand() * size;
+    const isBright = rand() > 0.5;
+    cCtx.strokeStyle = isBright ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
+    cCtx.lineWidth = 0.7 + rand() * 1.1;
+    cCtx.beginPath();
+    cCtx.moveTo(0, y);
+    cCtx.lineTo(size, y + (rand() - 0.5) * 2);
+    cCtx.stroke();
+
+    hCtx.strokeStyle = isBright ? 'rgba(180,180,180,0.3)' : 'rgba(85,85,85,0.3)';
+    hCtx.lineWidth = 1;
+    hCtx.beginPath();
+    hCtx.moveTo(0, y);
+    hCtx.lineTo(size, y);
+    hCtx.stroke();
+
+    const rv = Math.round((minRough + rand() * (maxRough - minRough)) * 255);
+    rCtx.strokeStyle = `rgba(${rv},${rv},${rv},0.65)`;
+    rCtx.lineWidth = 1 + rand() * 1.5;
+    rCtx.beginPath();
+    rCtx.moveTo(0, y);
+    rCtx.lineTo(size, y);
+    rCtx.stroke();
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 0.9,
+  });
+}
+
+// --- 13. Realistic Skin PBR (subtle pores, warm sun-tanned tone) ---
+export function createSkinPBR(baseHex = '#cfa07b', seed = 950) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  const base = new THREE.Color(baseHex);
+  const r0 = Math.round(base.r * 255);
+  const g0 = Math.round(base.g * 255);
+  const b0 = Math.round(base.b * 255);
+
+  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  // Natural skin oil/sheen sits around roughness 0.58-0.76
+  rCtx.fillStyle = '#aeaeae';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Subtle warm subsurface-like blotches (blood flow variation)
+  for (let i = 0; i < 48; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 16 + rand() * 32;
+    const g = cCtx.createRadialGradient(x, y, 0, x, y, rad);
+    const warm = rand() > 0.45;
+    g.addColorStop(0, warm ? 'rgba(195, 110, 82, 0.06)' : 'rgba(232, 198, 165, 0.06)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = g;
+    cCtx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+
+  // Fine skin pores & micro-texture
+  for (let i = 0; i < 4500; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const s = 0.7 + rand() * 1.1;
+    const bright = rand() > 0.55;
+    cCtx.fillStyle = bright ? 'rgba(255,232,210,0.04)' : 'rgba(95,55,35,0.05)';
+    cCtx.fillRect(x, y, s, s);
+    hCtx.fillStyle = bright ? 'rgba(175,175,175,0.28)' : 'rgba(95,95,95,0.3)';
+    hCtx.fillRect(x, y, s, s);
+    rCtx.fillStyle = bright ? 'rgba(155,155,155,0.28)' : 'rgba(205,205,205,0.28)';
+    rCtx.fillRect(x, y, s, s);
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 0.75,
+  });
+}
+
+// --- 14. Directional Hair & Beard Strand PBR ---
+export function createHairPBR(baseHex = '#3a2517', seed = 960) {
+  const size = 256;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  const base = new THREE.Color(baseHex);
+  const r0 = Math.round(base.r * 255);
+  const g0 = Math.round(base.g * 255);
+  const b0 = Math.round(base.b * 255);
+
+  cCtx.fillStyle = `rgb(${r0},${g0},${b0})`;
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#9c9c9c';
+  rCtx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * size;
+    const shift = Math.floor((rand() - 0.45) * 42);
+    cCtx.strokeStyle = `rgba(${Math.max(0, Math.min(255, r0 + shift))},${Math.max(0, Math.min(255, g0 + Math.floor(shift * 0.85)))},${Math.max(0, Math.min(255, b0 + Math.floor(shift * 0.7)))},0.65)`;
+    cCtx.lineWidth = 0.9 + rand() * 1.6;
+    cCtx.beginPath();
+    cCtx.moveTo(x, 0);
+    cCtx.bezierCurveTo(x + (rand() - 0.5) * 14, size * 0.35, x + (rand() - 0.5) * 14, size * 0.7, x + (rand() - 0.5) * 8, size);
+    cCtx.stroke();
+
+    const hv = 65 + Math.floor(rand() * 155);
+    hCtx.strokeStyle = `rgba(${hv},${hv},${hv},0.55)`;
+    hCtx.lineWidth = 1.0 + rand() * 1.2;
+    hCtx.beginPath();
+    hCtx.moveTo(x, 0);
+    hCtx.lineTo(x + (rand() - 0.5) * 8, size);
+    hCtx.stroke();
+
+    const rv = 115 + Math.floor(rand() * 95);
+    rCtx.strokeStyle = `rgba(${rv},${rv},${rv},0.5)`;
+    rCtx.lineWidth = 1.0;
+    rCtx.beginPath();
+    rCtx.moveTo(x, 0);
+    rCtx.lineTo(x + (rand() - 0.5) * 6, size);
+    rCtx.stroke();
+  }
+
+  return makePBRSet({
+    colorCanvas,
+    heightCanvas,
+    roughCanvas,
+    normalStrength: 1.8,
+  });
+}
+
+// --- 15. Realistic Eye Texture ---
+export function createEyeTexture(irisHex = '#4f6f7f') {
+  const size = 128;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // Off-white sclera with subtle outer shadow
+  const sclera = ctx.createRadialGradient(cx, cy, size * 0.16, cx, cy, size * 0.52);
+  sclera.addColorStop(0, '#f4efe8');
+  sclera.addColorStop(0.72, '#e8dfd5');
+  sclera.addColorStop(1, '#c8afa0');
+  ctx.fillStyle = sclera;
+  ctx.fillRect(0, 0, size, size);
+
+  // Limbal ring + iris
+  ctx.fillStyle = '#1f2b30';
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.24, 0, Math.PI * 2);
+  ctx.fill();
+
+  const iris = ctx.createRadialGradient(cx, cy, size * 0.06, cx, cy, size * 0.22);
+  iris.addColorStop(0, '#96a88a');
+  iris.addColorStop(0.45, irisHex);
+  iris.addColorStop(1, '#263842');
+  ctx.fillStyle = iris;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.215, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Radial iris fibers
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * size * 0.09, cy + Math.sin(a) * size * 0.09);
+    ctx.lineTo(cx + Math.cos(a) * size * 0.21, cy + Math.sin(a) * size * 0.21);
+    ctx.stroke();
+  }
+
+  // Pupil
+  ctx.fillStyle = '#090909';
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.095, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Catchlight glint
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.beginPath();
+  ctx.arc(cx - size * 0.06, cy - size * 0.06, size * 0.032, 0, Math.PI * 2);
+  ctx.fill();
+
+  return finalizeTexture(canvas, { isColor: true, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
 }
 
 export function createSignTexture(title, subtitle = '', options = {}) {
@@ -357,27 +1246,6 @@ export function createSignTexture(title, subtitle = '', options = {}) {
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-export function createStripedAwningTexture(colorA = '#8c3728', colorB = '#e8d7b6') {
-  const size = 256;
-  const canvas = makeCanvas(size, size);
-  const ctx = canvas.getContext('2d');
-  const stripes = 8;
-  const sw = size / stripes;
-  for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? colorA : colorB;
-    ctx.fillRect(i * sw, 0, sw, size);
-  }
-  // Slight sun-fade
-  ctx.fillStyle = 'rgba(214, 178, 130, 0.14)';
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }

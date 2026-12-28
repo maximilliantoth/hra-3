@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=9';
-import { createWesternTown } from './town.js?v=9';
+import { createOldShatterhandCharacter } from './character.js?v=12';
+import { createWesternTown } from './town.js?v=12';
+import { setTextureAnisotropy } from './textures.js?v=12';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -13,6 +14,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
+setTextureAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
 // --- Scene & Golden-Hour Desert Atmosphere ---
 const scene = new THREE.Scene();
@@ -57,6 +59,33 @@ const skyMat = new THREE.ShaderMaterial({
   `,
 });
 scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+// Build a golden-hour desert IBL environment map for realistic PBR reflections
+{
+  const envScene = new THREE.Scene();
+  const envSkyMat = skyMat.clone();
+  envSkyMat.uniforms = {
+    topColor: { value: new THREE.Color(0x4a7ea8) },
+    midColor: { value: new THREE.Color(0xdca977) },
+    horizonColor: { value: new THREE.Color(0xf4cfa0) },
+    sunDir: { value: new THREE.Vector3(0.55, 0.34, -0.76).normalize() },
+  };
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 24, 16), envSkyMat));
+  const envGround = new THREE.Mesh(
+    new THREE.SphereGeometry(48, 24, 12, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+    new THREE.MeshBasicMaterial({ color: 0xb98c58, side: THREE.BackSide })
+  );
+  envScene.add(envGround);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envRT = pmrem.fromScene(envScene, 0.04);
+  scene.environment = envRT.texture;
+  scene.environmentIntensity = 0.72;
+  pmrem.dispose();
+  envSkyMat.dispose();
+  envGround.geometry.dispose();
+  envGround.material.dispose();
+}
 
 // Lighting: warm late-afternoon desert sun + generous sky/sand bounce
 const hemiLight = new THREE.HemisphereLight(0xd9e8f5, 0xd4a46a, 1.15);

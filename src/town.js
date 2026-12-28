@@ -1,12 +1,32 @@
 import * as THREE from 'three';
 import {
   createSandGravelTextures,
-  createRoadGravelTexture,
-  createWoodPlankTexture,
-  createStoneTexture,
-  createRoofTexture,
-  createStripedAwningTexture,
-} from './textures.js?v=9';
+  createRoadGravelPBR,
+  createWoodPlankPBR,
+  createStonePBR,
+  createRoofPBR,
+  createStripedAwningPBR,
+  createCanvasFabricPBR,
+  createDesertRockPBR,
+  createCactusPBR,
+  createMetalPBR,
+} from './textures.js?v=12';
+
+function makePBRMaterial(pbr, extra = {}) {
+  const matParams = {
+    map: pbr.map,
+    normalMap: pbr.normalMap,
+    roughnessMap: pbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.0,
+    ...extra,
+  };
+  if (pbr.aoMap) {
+    matParams.aoMap = pbr.aoMap;
+    matParams.aoMapIntensity = extra.aoMapIntensity ?? 0.65;
+  }
+  return new THREE.MeshStandardMaterial(matParams);
+}
 
 function addBox(parent, w, h, d, mat, x, y, z, shadow = true) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -276,30 +296,28 @@ function createWesternBuilding(config, shared) {
 
   const totalH = floors * floorHeight;
 
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: isStone
-      ? createStoneTexture(wallHex, seed)
-      : createWoodPlankTexture(wallHex, seed, false, Math.max(1, width / 5), Math.max(1, totalH / 4.5)),
-    roughness: 0.9,
+  const wallPBR = isStone
+    ? createStonePBR(wallHex, seed)
+    : createWoodPlankPBR(wallHex, seed, false, Math.max(1, width / 5), Math.max(1, totalH / 4.5));
+  const wallMat = makePBRMaterial(wallPBR, {
+    normalScale: new THREE.Vector2(isStone ? 1.15 : 0.85, isStone ? 1.15 : 0.85),
     metalness: 0.02,
   });
-  const sideWallMat = new THREE.MeshStandardMaterial({
-    map: isStone
-      ? createStoneTexture(wallHex, seed + 5)
-      : createWoodPlankTexture(wallHex, seed + 5, false, Math.max(1, depth / 5), Math.max(1, totalH / 4.5)),
-    roughness: 0.92,
+  const sideWallPBR = isStone
+    ? createStonePBR(wallHex, seed + 5)
+    : createWoodPlankPBR(wallHex, seed + 5, false, Math.max(1, depth / 5), Math.max(1, totalH / 4.5));
+  const sideWallMat = makePBRMaterial(sideWallPBR, {
+    normalScale: new THREE.Vector2(isStone ? 1.1 : 0.85, isStone ? 1.1 : 0.85),
   });
-  const trimMat = new THREE.MeshStandardMaterial({
-    map: createWoodPlankTexture(trimHex, seed + 11, true, 1, 1),
-    roughness: 0.85,
+  const trimMat = makePBRMaterial(createWoodPlankPBR(trimHex, seed + 11, true, 1, 1), {
+    normalScale: new THREE.Vector2(0.75, 0.75),
   });
-  const shutterMat = new THREE.MeshStandardMaterial({
-    color: shutterHex,
-    roughness: 0.88,
+  const shutterMat = makePBRMaterial(createWoodPlankPBR(shutterHex, seed + 15, true, 1, 1), {
+    normalScale: new THREE.Vector2(0.65, 0.65),
   });
-  const roofMat = new THREE.MeshStandardMaterial({
-    map: createRoofTexture(roofHex, seed + 19),
-    roughness: 0.86,
+  const roofMat = makePBRMaterial(createRoofPBR(roofHex, seed + 19), {
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    aoMapIntensity: 0.75,
   });
 
   // Main building volume (local +Z is the street-facing front!)
@@ -432,9 +450,8 @@ function createWesternBuilding(config, shared) {
 
   // Porch roof (solid timber roof or striped awning)
   if (hasAwning) {
-    const awningMat = new THREE.MeshStandardMaterial({
-      map: createStripedAwningTexture(awningColors[0], awningColors[1]),
-      roughness: 0.9,
+    const awningMat = makePBRMaterial(createStripedAwningPBR(awningColors[0], awningColors[1]), {
+      normalScale: new THREE.Vector2(0.6, 0.6),
       side: THREE.DoubleSide,
     });
     const awning = addBox(group, width + 0.4, 0.1, porchDepth + 0.5, awningMat, 0, porchRoofY + 0.15, halfD + porchDepth / 2 + 0.1, true);
@@ -470,7 +487,9 @@ function createWesternBuilding(config, shared) {
     group.add(warmBackdrop);
 
     // Iconic swinging batwing doors!
-    const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x6e3c1f, roughness: 0.78 });
+    const doorWoodMat = makePBRMaterial(createWoodPlankPBR('#6e3c1f', seed + 29, true, 1, 1), {
+      normalScale: new THREE.Vector2(0.75, 0.75),
+    });
     const leftPivot = new THREE.Group();
     leftPivot.position.set(-0.92, porchH + 1.02, halfD + 0.14);
     const leftLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.35, 0.07), doorWoodMat);
@@ -490,7 +509,9 @@ function createWesternBuilding(config, shared) {
   } else {
     // Solid paneled wooden entrance door
     addBox(group, 1.5, 2.45, 0.14, trimMat, 0, porchH + 1.22, halfD + 0.02, false);
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x452815, roughness: 0.85 });
+    const doorMat = makePBRMaterial(createWoodPlankPBR('#452815', seed + 31, true, 1, 1), {
+      normalScale: new THREE.Vector2(0.8, 0.8),
+    });
     addBox(group, 1.22, 2.26, 0.16, doorMat, 0, porchH + 1.15, halfD + 0.04, false);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), shared.brassMat);
     knob.position.set(0.42, porchH + 1.05, halfD + 0.15);
@@ -653,52 +674,51 @@ export function createWesternTown() {
   const batwingRefs = [];
   const tumbleweeds = [];
 
-  // Shared materials
+  // Shared PBR materials
   const shared = {
-    foundationMat: new THREE.MeshStandardMaterial({
-      map: createStoneTexture('#8d7358', 300),
-      roughness: 0.96,
+    foundationMat: makePBRMaterial(createStonePBR('#8d7358', 300), {
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      aoMapIntensity: 0.8,
     }),
-    chimneyMat: new THREE.MeshStandardMaterial({
-      map: createStoneTexture('#7a5341', 310),
-      roughness: 0.94,
+    chimneyMat: makePBRMaterial(createStonePBR('#7a5341', 310), {
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      aoMapIntensity: 0.75,
     }),
-    porchDeckMat: new THREE.MeshStandardMaterial({
-      map: createWoodPlankTexture('#7b5738', 400, false, 3, 2),
-      roughness: 0.92,
+    porchDeckMat: makePBRMaterial(createWoodPlankPBR('#7b5738', 400, false, 3, 2), {
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      aoMapIntensity: 0.7,
     }),
-    barrelMat: new THREE.MeshStandardMaterial({
-      map: createWoodPlankTexture('#6d4528', 420, true, 1, 1),
-      roughness: 0.88,
+    barrelMat: makePBRMaterial(createWoodPlankPBR('#6d4528', 420, true, 1, 1), {
+      normalScale: new THREE.Vector2(0.85, 0.85),
     }),
-    crateMat: new THREE.MeshStandardMaterial({
-      map: createWoodPlankTexture('#9a7248', 430, false, 1, 1),
-      roughness: 0.9,
+    crateMat: makePBRMaterial(createWoodPlankPBR('#9a7248', 430, false, 1, 1), {
+      normalScale: new THREE.Vector2(0.85, 0.85),
     }),
-    railMat: new THREE.MeshStandardMaterial({
-      map: createWoodPlankTexture('#5c3e26', 440, false, 1, 1),
-      roughness: 0.92,
+    railMat: makePBRMaterial(createWoodPlankPBR('#5c3e26', 440, false, 1, 1), {
+      normalScale: new THREE.Vector2(0.8, 0.8),
     }),
-    ironMat: new THREE.MeshStandardMaterial({
-      color: 0x2a2726,
-      roughness: 0.52,
-      metalness: 0.72,
+    ironMat: makePBRMaterial(createMetalPBR('#2a2726', 450, 0.42, 0.68), {
+      metalness: 0.82,
+      normalScale: new THREE.Vector2(0.45, 0.45),
     }),
-    brassMat: new THREE.MeshStandardMaterial({
-      color: 0xd9a74a,
-      roughness: 0.35,
-      metalness: 0.85,
+    brassMat: makePBRMaterial(createMetalPBR('#d9a74a', 460, 0.22, 0.42), {
+      metalness: 0.92,
+      normalScale: new THREE.Vector2(0.35, 0.35),
     }),
-    windowDarkMat: new THREE.MeshStandardMaterial({
-      color: 0x23303a,
-      roughness: 0.25,
-      metalness: 0.35,
+    windowDarkMat: new THREE.MeshPhysicalMaterial({
+      color: 0x1d2b36,
+      roughness: 0.12,
+      metalness: 0.15,
+      reflectivity: 0.9,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
     }),
     windowWarmMat: new THREE.MeshStandardMaterial({
       color: 0xffc66e,
       emissive: 0xff9a2e,
       emissiveIntensity: 0.65,
-      roughness: 0.4,
+      roughness: 0.3,
+      metalness: 0.05,
     }),
     lanternGlowMat: new THREE.MeshStandardMaterial({
       color: 0xffe4a8,
@@ -709,7 +729,7 @@ export function createWesternTown() {
   };
 
   // --- 1. Expansive Sand & Gravel Open-World Terrain ---
-  const { map: sandMap, bumpMap: sandBump } = createSandGravelTextures();
+  const sandPBR = createSandGravelTextures();
   const terrainGeo = new THREE.PlaneGeometry(520, 520, 96, 96);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -729,11 +749,8 @@ export function createWesternTown() {
   }
   terrainGeo.computeVertexNormals();
 
-  const terrainMat = new THREE.MeshStandardMaterial({
-    map: sandMap,
-    bumpMap: sandBump,
-    bumpScale: 0.14,
-    roughness: 0.97,
+  const terrainMat = makePBRMaterial(sandPBR, {
+    normalScale: new THREE.Vector2(0.95, 0.95),
     metalness: 0.0,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
@@ -741,31 +758,20 @@ export function createWesternTown() {
   group.add(terrain);
 
   // Main dusty gravel street running North-South (along Z)
-  const roadTex = createRoadGravelTexture();
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(17.5, 115),
-    new THREE.MeshStandardMaterial({
-      map: roadTex,
-      roughness: 0.98,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    })
-  );
+  const roadPBR = createRoadGravelPBR();
+  const roadMat = makePBRMaterial(roadPBR, {
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(17.5, 115), roadMat);
   road.rotation.x = -Math.PI / 2;
   road.position.set(0, 0.03, 0);
   road.receiveShadow = true;
   group.add(road);
 
   // Cross dirt path extending out toward the open desert
-  const crossRoad = new THREE.Mesh(
-    new THREE.PlaneGeometry(12.5, 92),
-    new THREE.MeshStandardMaterial({
-      map: roadTex,
-      roughness: 0.98,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    })
-  );
+  const crossRoad = new THREE.Mesh(new THREE.PlaneGeometry(12.5, 92), roadMat);
   crossRoad.rotation.x = -Math.PI / 2;
   crossRoad.rotation.z = Math.PI / 2;
   crossRoad.position.set(0, 0.025, 10);
@@ -773,9 +779,8 @@ export function createWesternTown() {
   group.add(crossRoad);
 
   // --- 2. Distant Red-Rock Mesas & Buttes (iconic Western horizon!) ---
-  const mesaMat = new THREE.MeshStandardMaterial({
-    color: 0xb16d47,
-    roughness: 0.96,
+  const mesaMat = makePBRMaterial(createDesertRockPBR('#b16d47', 801, 3, 2), {
+    normalScale: new THREE.Vector2(1.1, 1.1),
   });
   const mesaConfigs = [
     { x: -135, z: -140, rTop: 22, rBot: 42, h: 36 },
@@ -957,7 +962,9 @@ export function createWesternTown() {
 
   // --- 4. Street Props & Open-World Desert Storytelling ---
   // Street lantern posts along the main dusty road
-  const postWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b311d, roughness: 0.9 });
+  const postWoodMat = makePBRMaterial(createWoodPlankPBR('#4b311d', 470, true, 1, 2), {
+    normalScale: new THREE.Vector2(0.85, 0.85),
+  });
   [
     [-8.4, -13.5],
     [8.4, -15],
@@ -970,7 +977,9 @@ export function createWesternTown() {
   });
 
   // Covered prairie wagon parked near the town edge
-  const wagonCanvasMat = new THREE.MeshStandardMaterial({ color: 0xe6d4b3, roughness: 0.95 });
+  const wagonCanvasMat = makePBRMaterial(createCanvasFabricPBR('#e6d4b3', 702, 2, 2), {
+    normalScale: new THREE.Vector2(0.65, 0.65),
+  });
   addPrairieWagon(group, -6.2, -33.5, 0.25, shared.porchDeckMat, wagonCanvasMat, shared.railMat);
   colliders.push({ minX: -8.0, maxX: -4.4, minZ: -35.8, maxZ: -31.2, maxY: 2.6 });
 
@@ -980,7 +989,14 @@ export function createWesternTown() {
   addBox(trough, 1.0, 0.65, 2.5, shared.barrelMat, 0, 0.325, 0, true);
   const water = new THREE.Mesh(
     new THREE.PlaneGeometry(0.76, 2.2),
-    new THREE.MeshStandardMaterial({ color: 0x4d737f, roughness: 0.15, metalness: 0.2 })
+    new THREE.MeshPhysicalMaterial({
+      color: 0x3b6978,
+      roughness: 0.06,
+      metalness: 0.1,
+      reflectivity: 1.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+    })
   );
   water.rotation.x = -Math.PI / 2;
   water.position.y = 0.62;
@@ -1014,7 +1030,9 @@ export function createWesternTown() {
   }
 
   // 1. Instanced Saguaro Cacti (trunks + arms across the open world in just 2 draw calls)
-  const cactusMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+  const cactusMat = makePBRMaterial(createCactusPBR(851), {
+    normalScale: new THREE.Vector2(0.95, 0.95),
+  });
   const fixedCacti = [
     [-26, -34, 1.05], [27, -36, 0.9], [28, 30, 1.15], [-29, 28, 0.95],
     [-40, -10, 1.2], [42, 4, 1.0], [34, -18, 0.85], [-38, 12, 1.1],
@@ -1077,7 +1095,9 @@ export function createWesternTown() {
   group.add(cactusTrunks, cactusArms);
 
   // 2. Town-edge collidable boulders (kept with AABBs)
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x9c7b59, roughness: 0.96 });
+  const rockMat = makePBRMaterial(createDesertRockPBR('#9c7b59', 811, 1, 1), {
+    normalScale: new THREE.Vector2(1.05, 1.05),
+  });
   const rockCoords = [
     [-24, 34, 2.2, 1.3, 1.9], [24, -42, 2.8, 1.6, 2.2], [-34, -22, 1.8, 1.2, 1.6],
     [34, 18, 2.5, 1.5, 2.1], [-18, -48, 3.1, 1.8, 2.4], [22, 42, 2.6, 1.4, 2.0],
@@ -1097,7 +1117,9 @@ export function createWesternTown() {
   // 3. Instanced Open-World Desert Boulders (90 rocks in 1 draw call)
   const rockInstGeo = new THREE.DodecahedronGeometry(1, 0);
   const rockInstCount = 90;
-  const rockInstMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
+  const rockInstMat = makePBRMaterial(createDesertRockPBR('#e6e6e6', 821, 1, 1), {
+    normalScale: new THREE.Vector2(1.0, 1.0),
+  });
   const rockInstanced = new THREE.InstancedMesh(rockInstGeo, rockInstMat, rockInstCount);
   rockInstanced.castShadow = false;
   rockInstanced.receiveShadow = true;
@@ -1124,7 +1146,9 @@ export function createWesternTown() {
   group.add(rockInstanced);
 
   // 4. Instanced Gravel Pebbles along street & desert (650 pebbles in 1 draw call)
-  const pebbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
+  const pebbleMat = makePBRMaterial(createDesertRockPBR('#e0e0e0', 831, 1, 1), {
+    normalScale: new THREE.Vector2(0.8, 0.8),
+  });
   const pebbleGeo = new THREE.DodecahedronGeometry(1, 0);
   const pebbleCount = 650;
   const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
