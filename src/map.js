@@ -107,7 +107,15 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
         let r;
         let g;
         let b;
-        if (h < 24) {
+        const riverInfo = mapData.getRiverDistInfo ? mapData.getRiverDistInfo(wx, wz) : null;
+        const waterLvl = mapData.waterLevel !== undefined ? mapData.waterLevel : -1.2;
+        if (riverInfo && riverInfo.waterNorm < 1.08 && h <= waterLvl + 0.9) {
+          // Big border river & large southern lake
+          const depth = Math.max(0, Math.min(1, (waterLvl - h) / 5.5));
+          r = 46 - depth * 14;
+          g = 122 - depth * 28;
+          b = 148 - depth * 22;
+        } else if (h < 24) {
           // Desert sand basin, narrow northern valley floor & green plains beyond the mountains
           const shade = Math.max(-0.6, Math.min(1, h / 24));
           r = 218 + shade * 12;
@@ -119,6 +127,13 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
             r = r * (1 - gf) + 104 * gf;
             g = g * (1 - gf) + 148 * gf;
             b = b * (1 - gf) + 78 * gf;
+          }
+          // Subtle shoreline tint right beside the river & lake
+          if (riverInfo && riverInfo.waterNorm < 1.38) {
+            const sh = 1 - Math.max(0, (riverInfo.waterNorm - 1.08) / 0.30);
+            r = r * (1 - sh * 0.45) + 150 * (sh * 0.45);
+            g = g * (1 - sh * 0.45) + 132 * (sh * 0.45);
+            b = b * (1 - sh * 0.45) + 102 * (sh * 0.45);
           }
         } else {
           // Rising foothills -> massive rocky mountain ridges

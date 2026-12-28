@@ -1182,15 +1182,53 @@ export function createWesternTown() {
     return 355 + Math.sin(ang * 5 + 0.6) * 18 + Math.cos(ang * 3 - 0.8) * 14;
   }
 
+  const WATER_LEVEL = -1.2;
+
+  function getRiverCenterZ(wx) {
+    const ax = Math.abs(wx);
+    // Wide sweeping curve cleanly outside the mountain ring, meeting the big southern lake at (0, 635)
+    const arch = Math.max(-140, 635 - (ax * ax) / 1450);
+    const meander =
+      (Math.sin(wx * 0.0085 + 0.4) * 32 +
+        Math.cos(wx * 0.017 - 0.6) * 14) *
+      smoothstep(150, 320, ax);
+    return arch + meander;
+  }
+
+  function getRiverDistInfo(wx, wz) {
+    const rCenterZ = getRiverCenterZ(wx);
+    const eps = 4.0;
+    const slope = (getRiverCenterZ(wx + eps) - getRiverCenterZ(wx - eps)) / (2 * eps);
+    const perpDist = Math.abs(wz - rCenterZ) / Math.hypot(1, slope);
+
+    const ax = Math.abs(wx);
+    // Big river (~56m wide), widening smoothly to ~104m as it pours into the southern lake
+    const riverHalfW = 28 + (1 - smoothstep(140, 340, ax)) * 24;
+    const riverNorm = perpDist / riverHalfW;
+
+    // Large southern lake receiving the river
+    const lx = wx;
+    const lz = wz - 635;
+    const lAng = Math.atan2(lz, lx);
+    const wobble = 1 + Math.sin(lAng * 3 + 0.5) * 0.08 + Math.cos(lAng * 5 - 0.8) * 0.05;
+    const lakeNorm = Math.hypot(lx / (220 * wobble), lz / (128 * wobble));
+
+    const waterNorm = Math.min(riverNorm, lakeNorm);
+    const isNorthOfRiver = wz < rCenterZ;
+    return { waterNorm, riverNorm, lakeNorm, isNorthOfRiver, rCenterZ };
+  }
+
   function getValleyGrassFactor(wx, wz) {
     const r = Math.hypot(wx, wz);
     const ang = Math.atan2(wz, wx);
     const ringR = getRingRadius(ang);
+    const river = getRiverDistInfo(wx, wz);
 
-    // 1. Vast green meadow plains continuing behind the mountains (north half & beyond the ring)
+    // 1. Vast green meadow plains continuing behind the mountains, strictly separated by the big river
     const beyondMtn = smoothstep(ringR + 10, ringR + 82, r);
-    const northHalf = smoothstep(40, -140, wz);
-    const behindGrass = beyondMtn * northHalf;
+    const northOfRiverFade = smoothstep(river.rCenterZ + 18, river.rCenterZ - 34, wz);
+    const bankFade = smoothstep(0.95, 1.32, river.waterNorm);
+    const behindGrass = beyondMtn * northOfRiverFade * bankFade;
 
     // 2. Narrow northern valley pass cutting from the desert through the mountains
     let passGrass = 0;
@@ -1202,7 +1240,7 @@ export function createWesternTown() {
       const halfInner = THREE.MathUtils.lerp(11.5, 420, pastRing);
       const halfOuter = THREE.MathUtils.lerp(34, 1100, pastRing);
       const lateral = 1 - smoothstep(halfInner, halfOuter, dxPass);
-      passGrass = northProg * lateral;
+      passGrass = northProg * lateral * bankFade;
     }
 
     const base = Math.max(passGrass, behindGrass);
@@ -1230,13 +1268,13 @@ export function createWesternTown() {
       townBlend *
       insideFade;
 
-    // 1b. Sweeping gentle rolling meadow hills beyond the mountains
+    // 1b. Sweeping gentle rolling meadow/outer hills beyond the mountains (kept above WATER_LEVEL)
     const beyondFade = smoothstep(ringRadius + 28, ringRadius + 125, r);
     const meadowH =
-      (Math.sin(wx * 0.0085 + 0.4) * Math.cos(wz * 0.0075 - 0.2) * 6.5 +
-        Math.sin((wx - wz) * 0.014) * 3.6 +
-        Math.cos(wx * 0.022 + wz * 0.019) * 1.6 +
-        4.2) *
+      (Math.sin(wx * 0.0085 + 0.4) * Math.cos(wz * 0.0075 - 0.2) * 4.2 +
+        Math.sin((wx - wz) * 0.014) * 2.2 +
+        Math.cos(wx * 0.022 + wz * 0.019) * 1.1 +
+        6.8) *
       beyondFade;
 
     // 2. Massive mountain ring (~355m from village on every side)
@@ -1264,7 +1302,17 @@ export function createWesternTown() {
       mtnH *= carve;
     }
 
-    return duneH + meadowH + mtnH;
+    let h = duneH + meadowH + mtnH;
+
+    // 4. Carve the big border river & large southern lake cleanly below WATER_LEVEL
+    const river = getRiverDistInfo(wx, wz);
+    if (river.waterNorm < 1.85) {
+      const bankCarve = 1 - smoothstep(0.55, 1.75, river.waterNorm);
+      const targetBed = river.lakeNorm < 1.05 ? -7.8 : -5.6;
+      h = THREE.MathUtils.lerp(h, targetBed, bankCarve * bankCarve * (3 - 2 * bankCarve));
+    }
+
+    return h;
   }
 
   // --- 1. Huge Sand & Gravel Desert Terrain + Surrounding Mountains + Green Plains Beyond ---
@@ -1296,6 +1344,8 @@ export function createWesternTown() {
   const colDryGrass = new THREE.Color(0xb2b85c);
   const colGreenGrass = new THREE.Color(0x469c3c);
   const colLushGrass = new THREE.Color(0x2d8030);
+  const colBankSand = new THREE.Color(0xc2a77f);
+  const colRiverBed = new THREE.Color(0x3a524f);
   const tmpTerrainCol = new THREE.Color();
   const tmpGrassCol = new THREE.Color();
 
@@ -1337,6 +1387,17 @@ export function createWesternTown() {
       }
     }
 
+    // Wet sandy bank & dark silt bed for the big border river and southern lake
+    const riverInfo = getRiverDistInfo(vx, vz);
+    if (riverInfo.waterNorm < 1.55) {
+      const bankMix = 1 - smoothstep(0.95, 1.48, riverInfo.waterNorm);
+      tmpTerrainCol.lerp(colBankSand, bankMix * 0.65);
+      if (y < WATER_LEVEL + 0.6) {
+        const bedMix = smoothstep(WATER_LEVEL + 0.6, WATER_LEVEL - 2.6, y);
+        tmpTerrainCol.lerp(colRiverBed, bedMix * 0.9);
+      }
+    }
+
     terrainColors[i * 3] = tmpTerrainCol.r;
     terrainColors[i * 3 + 1] = tmpTerrainCol.g;
     terrainColors[i * 3 + 2] = tmpTerrainCol.b;
@@ -1351,6 +1412,35 @@ export function createWesternTown() {
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   group.add(terrain);
+
+  // Shimmering Water Surface for the big border river & southern lake (tucked underground outside water channels)
+  const waterGeo = new THREE.PlaneGeometry(2200, 2200, 220, 220);
+  waterGeo.rotateX(-Math.PI / 2);
+  const wPos = waterGeo.attributes.position;
+  for (let i = 0; i < wPos.count; i++) {
+    const vx = wPos.getX(i);
+    const vz = wPos.getZ(i);
+    const info = getRiverDistInfo(vx, vz);
+    if (info.waterNorm < 1.78) {
+      wPos.setY(i, WATER_LEVEL);
+    } else {
+      wPos.setY(i, -26);
+    }
+  }
+  waterGeo.computeVertexNormals();
+  const waterMat = new THREE.MeshPhysicalMaterial({
+    color: 0x2a6e82,
+    roughness: 0.08,
+    metalness: 0.08,
+    reflectivity: 1.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    transparent: true,
+    opacity: 0.88,
+  });
+  const worldWater = new THREE.Mesh(waterGeo, waterMat);
+  worldWater.receiveShadow = true;
+  group.add(worldWater);
 
   // Main dusty gravel street running North-South (along Z)
   const roadPBR = createRoadGravelPBR();
@@ -2106,6 +2196,8 @@ export function createWesternTown() {
     ],
     oasis: null,
     getValleyGrassFactor,
+    getRiverDistInfo,
+    waterLevel: WATER_LEVEL,
   };
   mapData.buildings.push({
     name: 'Drevený Kostolík',
@@ -2591,14 +2683,16 @@ export function createWesternTown() {
     vgCount++;
   }
 
-  // Pass 2: wide green meadow plains continuing past the mountains (2-min horse-sprint world diameter)
+  // Pass 2: wide green meadow plains continuing past the mountains (north of the border river)
   for (let i = 0; i < 6500 && vgCount < valleyGrassMax; i++) {
     const vx = (iRand() - 0.5) * 1840;
-    const vz = -930 + iRand() * 930;
+    const vz = -930 + iRand() * 1450;
+    const riverInfo = getRiverDistInfo(vx, vz);
+    if (!riverInfo.isNorthOfRiver || riverInfo.waterNorm < 1.32) continue;
     const gFactor = getValleyGrassFactor(vx, vz);
     if (gFactor < 0.25) continue;
     const vy = sampleTerrainY(vx, vz);
-    if (vy > 24) continue;
+    if (vy > 24 || vy < WATER_LEVEL + 0.4) continue;
     const slopeEst = Math.hypot(
       sampleTerrainY(vx + 2.0, vz) - sampleTerrainY(vx - 2.0, vz),
       sampleTerrainY(vx, vz + 2.0) - sampleTerrainY(vx, vz - 2.0)
