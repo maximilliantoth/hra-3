@@ -10,8 +10,8 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=28';
-import { createClothSimulation } from './cloth.js?v=28';
+} from './textures.js?v=29';
+import { createClothSimulation } from './cloth.js?v=29';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {

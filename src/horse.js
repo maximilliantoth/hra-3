@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=28';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=29';
 
 // Deterministic PRNG
 function mulberry32(seed) {
@@ -14,9 +14,10 @@ function mulberry32(seed) {
   };
 }
 
-// Generate a complete PBR horse coat texture set (albedo + normal + roughness)
-function createHorseCoatPBR(baseHex, accentHex, seed = 1) {
-  const size = 256;
+// Generate a high-detail 512x512 PBR horse coat texture set (albedo + bump + roughness).
+// Uses bumpMap instead of tangent-space normalMap so morph-target Horse.glb never turns black.
+function createHorseCoatPBR(baseHex, accentHex, highlightHex, seed = 1) {
+  const size = 512;
   const colorCanvas = document.createElement('canvas');
   const heightCanvas = document.createElement('canvas');
   const roughCanvas = document.createElement('canvas');
@@ -30,61 +31,76 @@ function createHorseCoatPBR(baseHex, accentHex, seed = 1) {
 
   const base = new THREE.Color(baseHex);
   const accent = new THREE.Color(accentHex);
+  const hi = new THREE.Color(highlightHex);
 
+  // Rich vertical gradient: sunlit warm back -> deep chestnut flank -> darker lower legs/belly
   const grad = cCtx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, '#' + base.clone().multiplyScalar(1.08).getHexString());
-  grad.addColorStop(0.55, '#' + base.getHexString());
-  grad.addColorStop(1, '#' + accent.getHexString());
+  grad.addColorStop(0.0, '#' + hi.clone().lerp(base, 0.35).getHexString());
+  grad.addColorStop(0.32, '#' + base.getHexString());
+  grad.addColorStop(0.7, '#' + base.clone().lerp(accent, 0.45).getHexString());
+  grad.addColorStop(1.0, '#' + accent.getHexString());
   cCtx.fillStyle = grad;
   cCtx.fillRect(0, 0, size, size);
 
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
-  // Healthy horse coat has soft satin sheen (~0.45–0.65 roughness)
-  rCtx.fillStyle = '#8c8c8c';
+  // Satin healthy coat roughness (~0.50–0.72)
+  rCtx.fillStyle = '#9c9c9c';
   rCtx.fillRect(0, 0, size, size);
 
-  // Organic muscle dappling
-  for (let i = 0; i < 48; i++) {
+  // Broad muscular shading bands (shoulder, barrel, hindquarters)
+  for (let i = 0; i < 6; i++) {
+    const cx = (i + 0.5) * (size / 6);
+    const cy = size * (0.28 + (rand() - 0.5) * 0.16);
+    const rad = size * (0.14 + rand() * 0.08);
+    const mg = cCtx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
+    mg.addColorStop(0, 'rgba(255,225,190,0.16)');
+    mg.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = mg;
+    cCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+  }
+
+  // Organic horse coat dapples
+  for (let i = 0; i < 120; i++) {
     const x = rand() * size;
-    const y = rand() * size;
-    const r = 10 + rand() * 26;
-    const bright = rand() > 0.45;
+    const y = rand() * size * 0.85;
+    const r = 10 + rand() * 28;
+    const bright = rand() > 0.42;
     const cg = cCtx.createRadialGradient(x, y, 0, x, y, r);
-    cg.addColorStop(0, bright ? 'rgba(255,245,225,0.08)' : 'rgba(12,6,3,0.1)');
+    cg.addColorStop(0, bright ? 'rgba(255,235,205,0.13)' : 'rgba(24,12,6,0.14)');
     cg.addColorStop(1, 'rgba(0,0,0,0)');
     cCtx.fillStyle = cg;
     cCtx.fillRect(x - r, y - r, r * 2, r * 2);
 
     const rg = rCtx.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, bright ? 'rgba(108,108,108,0.45)' : 'rgba(175,175,175,0.4)');
-    rg.addColorStop(1, 'rgba(140,140,140,0)');
+    rg.addColorStop(0, bright ? 'rgba(110,110,110,0.45)' : 'rgba(182,182,182,0.4)');
+    rg.addColorStop(1, 'rgba(156,156,156,0)');
     rCtx.fillStyle = rg;
     rCtx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
-  // Fine directional coat hair strands (albedo + bump + roughness)
-  for (let i = 0; i < 4200; i++) {
+  // Thousands of fine directional hair strands for tactile close-up detail
+  for (let i = 0; i < 11000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const len = 4 + rand() * 10;
-    const dx = (rand() - 0.5) * 2.2;
-    const bright = rand() > 0.48;
-    cCtx.strokeStyle = bright ? 'rgba(255,240,215,0.085)' : 'rgba(10,5,2,0.11)';
-    cCtx.lineWidth = 0.8 + rand() * 0.7;
+    const len = 5 + rand() * 14;
+    const dx = (rand() - 0.5) * 3.0;
+    const bright = rand() > 0.46;
+    cCtx.strokeStyle = bright ? 'rgba(255,235,205,0.11)' : 'rgba(22,10,5,0.14)';
+    cCtx.lineWidth = 0.7 + rand() * 0.9;
     cCtx.beginPath();
     cCtx.moveTo(x, y);
     cCtx.lineTo(x + dx, y + len);
     cCtx.stroke();
 
-    hCtx.strokeStyle = bright ? 'rgba(200,200,200,0.38)' : 'rgba(62,62,62,0.38)';
+    hCtx.strokeStyle = bright ? 'rgba(218,218,218,0.42)' : 'rgba(52,52,52,0.42)';
     hCtx.lineWidth = 0.9;
     hCtx.beginPath();
     hCtx.moveTo(x, y);
     hCtx.lineTo(x + dx, y + len);
     hCtx.stroke();
 
-    rCtx.strokeStyle = bright ? 'rgba(102,102,102,0.35)' : 'rgba(182,182,182,0.35)';
+    rCtx.strokeStyle = bright ? 'rgba(105,105,105,0.35)' : 'rgba(188,188,188,0.35)';
     rCtx.lineWidth = 0.9;
     rCtx.beginPath();
     rCtx.moveTo(x, y);
@@ -92,41 +108,11 @@ function createHorseCoatPBR(baseHex, accentHex, seed = 1) {
     rCtx.stroke();
   }
 
-  // Convert height canvas -> tangent-space normal map (Sobel)
-  const src = hCtx.getImageData(0, 0, size, size).data;
-  const nCanvas = document.createElement('canvas');
-  nCanvas.width = nCanvas.height = size;
-  const nCtx = nCanvas.getContext('2d');
-  const nImg = nCtx.createImageData(size, size);
-  const dst = nImg.data;
-  const sample = (x, y) => {
-    const sx = ((x % size) + size) % size;
-    const sy = ((y % size) + size) % size;
-    return src[(sy * size + sx) * 4] / 255;
-  };
-  const strength = 2.4;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dX = (sample(x + 1, y) - sample(x - 1, y)) * strength;
-      const dY = (sample(x, y + 1) - sample(x, y - 1)) * strength;
-      let nx = -dX;
-      let ny = -dY;
-      let nz = 1.0;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      const idx = (y * size + x) * 4;
-      dst[idx] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round(((nz / len) * 0.5 + 0.5) * 255);
-      dst[idx + 3] = 255;
-    }
-  }
-  nCtx.putImageData(nImg, 0, 0);
-
   const finalize = (canvas, isColor) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3, 3);
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(2, 1);
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.needsUpdate = true;
     return tex;
@@ -134,14 +120,13 @@ function createHorseCoatPBR(baseHex, accentHex, seed = 1) {
 
   return {
     map: finalize(colorCanvas, true),
-    normalMap: finalize(nCanvas, false),
+    bumpMap: finalize(heightCanvas, false),
     roughnessMap: finalize(roughCanvas, false),
   };
 }
 
-// Generate smooth side/top projected UVs when a GLB lacks UV coordinates
-function ensureGeometryUVs(geometry) {
-  if (geometry.attributes.uv) return;
+// Always compute clean side-projected UVs for Horse.glb so the coat texture wraps cleanly
+function applyProjectedHorseUVs(geometry) {
   const pos = geometry.attributes.position;
   if (!pos) return;
   geometry.computeBoundingBox();
@@ -150,10 +135,10 @@ function ensureGeometryUVs(geometry) {
   bb.getSize(size);
   const uvs = new Float32Array(pos.count * 2);
   for (let i = 0; i < pos.count; i++) {
-    const y = (pos.getY(i) - bb.min.y) / (size.y || 1);
     const z = (pos.getZ(i) - bb.min.z) / (size.z || 1);
+    const y = (pos.getY(i) - bb.min.y) / (size.y || 1);
     uvs[i * 2] = z;
-    uvs[i * 2 + 1] = y;
+    uvs[i * 2 + 1] = 1.0 - y;
   }
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 }
@@ -162,9 +147,9 @@ export const HORSE_PRESETS = [
   {
     id: 'bay',
     name: 'Hnedák',
-    coatHex: '#9e5730',
-    accentHex: '#6e391c',
-    sheenHex: '#e6a473',
+    coatHex: '#a85c32',
+    accentHex: '#6b361a',
+    highlightHex: '#e6a674',
     saddleHex: '#4b2a16',
     blanketHex: '#8d2f23',
     topSpeed: 15.0,
@@ -175,9 +160,9 @@ export const HORSE_PRESETS = [
   {
     id: 'palomino',
     name: 'Plavák',
-    coatHex: '#e0b872',
-    accentHex: '#b88c4b',
-    sheenHex: '#fff0d6',
+    coatHex: '#dfb36c',
+    accentHex: '#a67a3a',
+    highlightHex: '#fff0d2',
     saddleHex: '#693d1f',
     blanketHex: '#2f6b6c',
     topSpeed: 15.6,
@@ -186,11 +171,11 @@ export const HORSE_PRESETS = [
     seed: 202,
   },
   {
-    id: 'black',
+    id: 'darkbrown',
     name: 'Tmavák',
-    coatHex: '#54463d',
-    accentHex: '#3b302a',
-    sheenHex: '#9e8b7d',
+    coatHex: '#73482d',
+    accentHex: '#4a2b18',
+    highlightHex: '#b8825a',
     saddleHex: '#592919',
     blanketHex: '#c7953e',
     topSpeed: 16.4,
@@ -317,7 +302,7 @@ export function createHorse(preset, x, z, rotY = 0) {
   });
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(0.84, 1.76, 1);
+  shadow.scale.set(1.06, 2.22, 1);
   shadow.position.y = 0.018;
   root.add(shadow);
 
@@ -325,21 +310,16 @@ export function createHorse(preset, x, z, rotY = 0) {
   const modelPivot = new THREE.Group();
   root.add(modelPivot);
 
-  // Realistic PBR Coat Material
-  const coatPBR = createHorseCoatPBR(preset.coatHex, preset.accentHex, preset.seed);
-  const coatMat = new THREE.MeshPhysicalMaterial({
+  // High-detail PBR coat material (bumpMap avoids tangent-space black artifacts on morph-target GLBs)
+  const coatPBR = createHorseCoatPBR(preset.coatHex, preset.accentHex, preset.highlightHex, preset.seed);
+  const coatMat = new THREE.MeshStandardMaterial({
     map: coatPBR.map,
-    normalMap: coatPBR.normalMap,
-    normalScale: new THREE.Vector2(0.7, 0.7),
+    bumpMap: coatPBR.bumpMap,
+    bumpScale: 0.045,
     roughnessMap: coatPBR.roughnessMap,
-    roughness: 0.66,
+    roughness: 0.68,
     metalness: 0.03,
-    envMapIntensity: 1.15,
-    sheen: 0.6,
-    sheenRoughness: 0.5,
-    sheenColor: new THREE.Color(preset.sheenHex),
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.45,
+    envMapIntensity: 1.25,
     vertexColors: false,
   });
 
@@ -370,15 +350,15 @@ export function createHorse(preset, x, z, rotY = 0) {
     roughness: 1.0,
   });
 
-  // Fitted saddle perched at natural back height for the larger horse
+  // Fitted saddle perched at natural back height for the larger heroic horse
   const saddleGroup = buildWesternSaddle(saddleMat, blanketMat, metalMat);
-  saddleGroup.scale.setScalar(1.16);
-  saddleGroup.position.set(0, 1.72, -0.02);
+  saddleGroup.scale.setScalar(1.42);
+  saddleGroup.position.set(0, 2.16, -0.02);
   modelPivot.add(saddleGroup);
 
   // Anchor where rider's hips sit directly on the saddle seat
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(0, 1.88, -0.03);
+  seatAnchor.position.set(0, 2.34, -0.03);
   modelPivot.add(seatAnchor);
 
   // Animation state
@@ -396,10 +376,11 @@ export function createHorse(preset, x, z, rotY = 0) {
     .then((gltf) => {
       const cloned = gltf.scene.clone(true);
 
-      // Apply full PBR coat material + ensure clean UVs
+      // Clone geometry per horse, project clean UVs, and apply high-detail PBR coat
       cloned.traverse((node) => {
         if (node.isMesh) {
-          ensureGeometryUVs(node.geometry);
+          node.geometry = node.geometry.clone();
+          applyProjectedHorseUVs(node.geometry);
           node.material = coatMat;
           node.castShadow = true;
           node.receiveShadow = true;
@@ -407,7 +388,7 @@ export function createHorse(preset, x, z, rotY = 0) {
         }
       });
 
-      // Normalize Horse.glb to realistic world size (~2.05m total head height, hooves at y=0)
+      // Normalize Horse.glb to a bold, imposing realistic size (~3.25m total head height, hooves at y=0)
       cloned.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(cloned);
       const size = new THREE.Vector3();
@@ -415,7 +396,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       box.getSize(size);
       box.getCenter(center);
 
-      const targetHeight = 2.55;
+      const targetHeight = 3.25;
       const normScale = size.y > 0.001 ? targetHeight / size.y : 0.011;
       cloned.scale.setScalar(normScale);
       cloned.position.set(
@@ -559,7 +540,7 @@ export function createHorse(preset, x, z, rotY = 0) {
     updateIdleAI,
     setShadowHeightOffset(heightAboveGround) {
       const s = THREE.MathUtils.clamp(1 - heightAboveGround * 0.2, 0.45, 1);
-      shadow.scale.set(0.84 * s, 1.76 * s, 1);
+      shadow.scale.set(1.06 * s, 2.22 * s, 1);
       shadow.position.y = -heightAboveGround + 0.018;
       shadowMat.opacity = 0.32 * s;
     },
@@ -568,7 +549,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       return seatAnchor.getWorldPosition(out);
     },
     getMountSidePosition(side = -1, out = new THREE.Vector3()) {
-      const localOffset = new THREE.Vector3(side * 1.15, 0, -0.05);
+      const localOffset = new THREE.Vector3(side * 1.45, 0, -0.05);
       localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), facing);
       out.set(root.position.x + localOffset.x, root.position.y, root.position.z + localOffset.z);
       return out;
