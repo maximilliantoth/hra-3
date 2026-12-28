@@ -1168,30 +1168,111 @@ export function createWesternTown() {
     registerWarmWindow,
   };
 
-  // --- 1. Expansive Sand & Gravel Open-World Terrain ---
+  // --- Unified World Height Function: Vast Desert Basin + Massive Mountain Ring + North Valley Pass ---
+  function smoothstep(edge0, edge1, x) {
+    const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function sampleTerrainY(wx, wz) {
+    const r = Math.hypot(wx, wz);
+
+    // 1. Keep the village core flat; gentle desert dunes outside
+    const townBlend = THREE.MathUtils.clamp((r - 44) / 48, 0, 1);
+    const duneH =
+      (Math.sin(wx * 0.028) * Math.cos(wz * 0.024) * 3.4 +
+        Math.sin((wx + wz) * 0.013) * 2.1 +
+        Math.cos(wx * 0.06 - wz * 0.045) * 0.8) *
+      townBlend;
+
+    // 2. Massive mountain ring (~30s sprint = ~285-355m from village on every side)
+    const ang = Math.atan2(wz, wx);
+    const ringRadius =
+      355 + Math.sin(ang * 5 + 0.6) * 18 + Math.cos(ang * 3 - 0.8) * 14;
+    const distFromRing = Math.abs(r - ringRadius);
+    let mtnH = 0;
+    if (distFromRing < 125) {
+      const bell = Math.exp(-Math.pow(distFromRing / 54, 2));
+      const ridge1 = Math.abs(Math.sin(ang * 11 + r * 0.009));
+      const ridge2 = Math.abs(Math.cos(ang * 19 - r * 0.016));
+      const ridge3 = Math.sin(wx * 0.025 + wz * 0.022) * 0.5 + 0.5;
+      const peakFactor = 0.62 + ridge1 * 0.42 + ridge2 * 0.24 + ridge3 * 0.16;
+      // Craggy stepped mountain profile soaring 75-135m high
+      mtnH = bell * bell * 0.28 * 92 + bell * 96 * peakFactor;
+      const terrace = Math.sin(mtnH * 0.14) * 1.4 * bell;
+      mtnH += terrace;
+    }
+
+    // 3. Open northern valley / canyon pass straight through the mountains to the other side
+    if (wz < -170 && mtnH > 0) {
+      const passCenterX = Math.sin((wz + 300) * 0.011) * 16;
+      const dxPass = Math.abs(wx - passCenterX);
+      const northFade = smoothstep(-170, -245, wz);
+      const wallFactor = smoothstep(26, 88, dxPass);
+      const carve = THREE.MathUtils.lerp(1, wallFactor, northFade);
+      mtnH *= carve;
+    }
+
+    return duneH + mtnH;
+  }
+
+  // --- 1. Huge Sand & Gravel Desert Terrain + Surrounding Massive Mountains ---
   const sandPBR = createSandGravelTextures();
-  const terrainGeo = new THREE.PlaneGeometry(520, 520, 96, 96);
+  sandPBR.map.repeat.set(36, 36);
+  sandPBR.normalMap.repeat.set(36, 36);
+  sandPBR.roughnessMap.repeat.set(36, 36);
+
+  const terrainGeo = new THREE.PlaneGeometry(1280, 1280, 180, 180);
   terrainGeo.rotateX(-Math.PI / 2);
 
-  // Keep the town center flat for clean walking/building; gentle desert dunes outside!
   const posAttr = terrainGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
     const vx = posAttr.getX(i);
     const vz = posAttr.getZ(i);
-    const distFromTown = Math.max(0, Math.hypot(vx, vz) - 44);
-    const blend = THREE.MathUtils.clamp(distFromTown / 48, 0, 1);
-    const h =
-      (Math.sin(vx * 0.032) * Math.cos(vz * 0.028) * 3.8 +
-        Math.sin((vx + vz) * 0.015) * 2.4 +
-        Math.cos(vx * 0.07 - vz * 0.05) * 0.9) *
-      blend;
-    posAttr.setY(i, h);
+    posAttr.setY(i, sampleTerrainY(vx, vz));
   }
   terrainGeo.computeVertexNormals();
+
+  // Slope & elevation vertex colors: golden sand -> ochre talus -> reddish cliff rock -> sunlit ridges
+  const normAttr = terrainGeo.attributes.normal;
+  const terrainColors = new Float32Array(posAttr.count * 3);
+  const colSand = new THREE.Color(0xf2e2c8);
+  const colTalus = new THREE.Color(0xd19c70);
+  const colRock = new THREE.Color(0x9a5c3f);
+  const colDarkCliff = new THREE.Color(0x73422f);
+  const colRidge = new THREE.Color(0xb88b6d);
+  const tmpTerrainCol = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const y = posAttr.getY(i);
+    const ny = normAttr.getY(i);
+    const slope = THREE.MathUtils.clamp((1 - ny) * 2.8, 0, 1);
+
+    tmpTerrainCol.copy(colSand);
+    if (y > 6) {
+      tmpTerrainCol.lerp(colTalus, smoothstep(6, 26, y));
+    }
+    if (y > 18 || slope > 0.25) {
+      const rockMix = Math.max(smoothstep(18, 52, y), smoothstep(0.22, 0.72, slope));
+      tmpTerrainCol.lerp(colRock, rockMix * 0.88);
+    }
+    if (slope > 0.45) {
+      tmpTerrainCol.lerp(colDarkCliff, smoothstep(0.45, 0.9, slope) * 0.55);
+    }
+    if (y > 72) {
+      tmpTerrainCol.lerp(colRidge, smoothstep(72, 118, y) * 0.5);
+    }
+
+    terrainColors[i * 3] = tmpTerrainCol.r;
+    terrainColors[i * 3 + 1] = tmpTerrainCol.g;
+    terrainColors[i * 3 + 2] = tmpTerrainCol.b;
+  }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(terrainColors, 3));
 
   const terrainMat = makePBRMaterial(sandPBR, {
     normalScale: new THREE.Vector2(1.35, 1.35),
     metalness: 0.0,
+    vertexColors: true,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
@@ -1349,14 +1430,14 @@ export function createWesternTown() {
   }
 
   const mesaConfigs = [
-    { x: -135, z: -140, rTop: 22, rBot: 46, h: 42 },
-    { x: -62, z: -175, rTop: 34, rBot: 62, h: 56 },
-    { x: 48, z: -185, rTop: 26, rBot: 52, h: 48 },
-    { x: 145, z: -120, rTop: 28, rBot: 56, h: 52 },
-    { x: 170, z: 35, rTop: 32, rBot: 60, h: 44 },
-    { x: 120, z: 165, rTop: 24, rBot: 52, h: 38 },
-    { x: -145, z: 125, rTop: 30, rBot: 58, h: 40 },
-    { x: -165, z: -10, rTop: 22, rBot: 48, h: 36 },
+    { x: -165, z: -155, rTop: 24, rBot: 50, h: 46 },
+    { x: -115, z: -210, rTop: 26, rBot: 54, h: 52 },
+    { x: 118, z: -195, rTop: 28, rBot: 56, h: 54 },
+    { x: 175, z: -125, rTop: 26, rBot: 54, h: 50 },
+    { x: 205, z: 38, rTop: 32, rBot: 62, h: 46 },
+    { x: 145, z: 185, rTop: 28, rBot: 56, h: 44 },
+    { x: -165, z: 155, rTop: 30, rBot: 58, h: 42 },
+    { x: -195, z: -8, rTop: 24, rBot: 50, h: 40 },
   ];
   mesaConfigs.forEach((m, i) => {
     const mesa = buildRealisticMesa(m, i + 1, mesaMats[i % mesaMats.length], false);
@@ -1371,17 +1452,20 @@ export function createWesternTown() {
     });
   });
 
-  // Outer distant mountain range ring for layered desert horizon depth
+  // Dramatic sculpted high rock peaks crowning the surrounding mountain ring
+  // (leaving the northern valley pass around x=0, z<0 completely open!)
   const peakConfigs = [
-    { x: -210, z: -200, rTop: 14, rBot: 68, h: 82 },
-    { x: -105, z: -245, rTop: 18, rBot: 74, h: 92 },
-    { x: 5, z: -255, rTop: 16, rBot: 78, h: 78 },
-    { x: 125, z: -235, rTop: 15, rBot: 70, h: 88 },
-    { x: 230, z: -145, rTop: 20, rBot: 76, h: 74 },
-    { x: 245, z: 10, rTop: 18, rBot: 66, h: 68 },
-    { x: 215, z: 170, rTop: 14, rBot: 72, h: 76 },
-    { x: -215, z: 185, rTop: 16, rBot: 74, h: 72 },
-    { x: -245, z: 45, rTop: 18, rBot: 68, h: 80 },
+    { x: -155, z: -340, rTop: 20, rBot: 82, h: 145 },
+    { x: -290, z: -235, rTop: 24, rBot: 88, h: 152 },
+    { x: -368, z: -60, rTop: 22, rBot: 84, h: 138 },
+    { x: -345, z: 140, rTop: 26, rBot: 88, h: 148 },
+    { x: -215, z: 310, rTop: 22, rBot: 84, h: 142 },
+    { x: -20, z: 365, rTop: 24, rBot: 90, h: 156 },
+    { x: 195, z: 318, rTop: 20, rBot: 86, h: 146 },
+    { x: 342, z: 155, rTop: 24, rBot: 88, h: 144 },
+    { x: 372, z: -45, rTop: 22, rBot: 84, h: 150 },
+    { x: 292, z: -235, rTop: 26, rBot: 88, h: 155 },
+    { x: 162, z: -338, rTop: 20, rBot: 82, h: 144 },
   ];
   peakConfigs.forEach((m, i) => {
     const peak = buildRealisticMesa(m, i + 21, mesaMats[(i + 1) % mesaMats.length], true);
@@ -1922,8 +2006,8 @@ export function createWesternTown() {
 
   // Populate map data for the minimap & full world map (empty outer world until user adds landmarks)
   const mapData = {
-    worldLimit: 215,
-    terrainSize: 520,
+    worldLimit: 520,
+    terrainSize: 1280,
     trails: [],
     mesas: (mesaConfigs || []).map((m) => ({
       x: m.x,
@@ -1982,19 +2066,6 @@ export function createWesternTown() {
   // --- Instanced Geometry Helper (low draw-call open-world detail) ---
   const dummy = new THREE.Object3D();
   const instColor = new THREE.Color();
-  function sampleTerrainY(wx, wz) {
-    const distFromTown = Math.max(0, Math.hypot(wx, wz) - 44);
-    const blend = THREE.MathUtils.clamp(distFromTown / 48, 0, 1);
-    return (
-      (Math.sin(wx * 0.032) * Math.cos(wz * 0.028) * 3.8 +
-        Math.sin((wx + wz) * 0.015) * 2.4 +
-        Math.cos(vxOr(wx) * 0.07 - wz * 0.05) * 0.9) *
-      blend
-    );
-  }
-  function vxOr(v) {
-    return v;
-  }
   function insideTownCore(wx, wz) {
     // Buildings, main street, horse corral, and prairie wagon
     if (Math.abs(wx) < 23 && wz > -58 && wz < 34) return true;
@@ -2554,13 +2625,7 @@ export function createWesternTown() {
 
   // Exact ground height helper matching terrain deformation
   function getTerrainHeight(wx, wz) {
-    const distFromTown = Math.max(0, Math.hypot(wx, wz) - 44);
-    const blend = THREE.MathUtils.clamp(distFromTown / 48, 0, 1);
-    let h =
-      (Math.sin(wx * 0.032) * Math.cos(wz * 0.028) * 3.8 +
-        Math.sin((wx + wz) * 0.015) * 2.4 +
-        Math.cos(wx * 0.07 - wz * 0.05) * 0.9) *
-      blend;
+    let h = sampleTerrainY(wx, wz);
 
     // Check if standing on a raised boardwalk/porch
     for (let i = 0; i < walkables.length; i++) {

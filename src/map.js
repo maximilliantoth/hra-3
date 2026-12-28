@@ -90,7 +90,7 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
   const bCtx = baseCanvas.getContext('2d');
 
   (function buildParchmentBase() {
-    // 1. Elevation-shaded parchment sand field
+    // 1. Elevation-shaded parchment sand & massive mountain range field
     const img = bCtx.createImageData(BASE_SIZE, BASE_SIZE);
     const data = img.data;
     for (let py = 0; py < BASE_SIZE; py++) {
@@ -99,20 +99,32 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
         const wx = (px / BASE_SIZE) * WORLD_SPAN - WORLD_RADIUS;
         const h = getTerrainHeight(wx, wz);
 
-        // Subtle topographic contour lines every 1.6m
-        const contour = Math.abs(((h + 20) % 1.6) - 0.8);
-        const lineDark = contour < 0.065 ? 0.9 : 1.0;
+        // Topographic contour lines (fine in desert, crisp bands up the mountains)
+        const step = h > 16 ? 10 : 2.2;
+        const contour = Math.abs(((h + 40) % step) - step * 0.5);
+        const lineDark = contour < (h > 16 ? 0.55 : 0.08) ? 0.87 : 1.0;
 
-        // Warm parchment base palette
-        const shade = Math.max(-1, Math.min(1, h / 5.5));
-        const r = Math.min(255, Math.max(0, (216 + shade * 18) * lineDark));
-        const g = Math.min(255, Math.max(0, (186 + shade * 14) * lineDark));
-        const b = Math.min(255, Math.max(0, (140 + shade * 9) * lineDark));
+        let r;
+        let g;
+        let b;
+        if (h < 14) {
+          // Desert sand basin & northern valley floor
+          const shade = Math.max(-0.6, Math.min(1, h / 14));
+          r = 218 + shade * 12;
+          g = 188 + shade * 9;
+          b = 142 + shade * 5;
+        } else {
+          // Rising foothills -> massive rocky mountain ridges
+          const mt = Math.min(1, (h - 14) / 96);
+          r = 186 - mt * 66;
+          g = 132 - mt * 52;
+          b = 92 - mt * 34;
+        }
 
         const idx = (py * BASE_SIZE + px) * 4;
-        data[idx] = r;
-        data[idx + 1] = g;
-        data[idx + 2] = b;
+        data[idx] = Math.min(255, Math.max(0, r * lineDark));
+        data[idx + 1] = Math.min(255, Math.max(0, g * lineDark));
+        data[idx + 2] = Math.min(255, Math.max(0, b * lineDark));
         data[idx + 3] = 255;
       }
     }
@@ -385,7 +397,7 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
     const mH = miniCanvas.height;
     const mCx = mW / 2;
     const mCy = mH / 2;
-    const viewWorldRadius = 92; // meters visible from center to rim
+    const viewWorldRadius = 155; // meters visible from center to rim
     const scale = mCx / viewWorldRadius;
 
     miniCtx.clearRect(0, 0, mW, mH);

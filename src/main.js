@@ -4,12 +4,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
-import { createWesternTown } from './town.js?v=41';
+import { createWesternTown } from './town.js?v=42';
 import { setTextureAnisotropy } from './textures.js?v=36';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
 import { createHDRISky } from './sky.js?v=2';
 import { createDustSystem } from './dust.js?v=1';
-import { createWorldMap } from './map.js?v=2';
+import { createWorldMap } from './map.js?v=3';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -28,7 +28,7 @@ setTextureAnisotropy(renderer.capabilities.getMaxAnisotropy());
 // --- Scene & Golden-Hour Desert Atmosphere ---
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xe6be8a);
-scene.fog = new THREE.FogExp2(0xe2b884, 0.0052);
+scene.fog = new THREE.FogExp2(0xe2b884, 0.0019);
 
 // Elaborate procedural HDRI sky dome + live PMREM IBL environment map
 const hdriSky = createHDRISky(renderer, scene);
@@ -54,7 +54,7 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 // --- Camera ---
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 620);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 1400);
 
 // --- Post-Processing: HDR Emissive Bloom ---
 const composerTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
@@ -79,15 +79,15 @@ const DAY_CYCLE_SECONDS = 600; // Full 24h cycle in 10 minutes (600 seconds)
 let timeOfDay = 0.68; // Start at warm golden afternoon (0.0=midnight, 0.25=sunrise, 0.5=noon, 0.75=sunset)
 
 const CYCLE_KEYS = [
-  { t: 0.00, top: 0x050a18, mid: 0x0d1b33, hor: 0x16243d, gnd: 0x141118, sun: 0x8fb0e8, sunI: 0.62, cLit: 0x3b4f78, cShd: 0x0f1629, hSky: 0x22365c, hGnd: 0x141118, hI: 0.42, envI: 0.18, fogD: 0.0066, exp: 0.96, night: 1.0, twi: 0.0 },
-  { t: 0.20, top: 0x0a1328, mid: 0x1f2847, hor: 0x3f324d, gnd: 0x1e181e, sun: 0x9ab0e0, sunI: 0.55, cLit: 0x5c537a, cShd: 0x1f2036, hSky: 0x2d3c61, hGnd: 0x1e181e, hI: 0.45, envI: 0.20, fogD: 0.0064, exp: 0.98, night: 0.92, twi: 0.22 },
-  { t: 0.26, top: 0x2a4570, mid: 0xb86f5e, hor: 0xf5ad76, gnd: 0x8a5e3c, sun: 0xffb878, sunI: 1.55, cLit: 0xffd0a1, cShd: 0x70586d, hSky: 0xd9a895, hGnd: 0x8a5e3c, hI: 0.85, envI: 0.50, fogD: 0.0056, exp: 1.08, night: 0.22, twi: 0.92 },
-  { t: 0.36, top: 0x3c79b5, mid: 0x8ebde0, hor: 0xe8dfc8, gnd: 0xc9a16d, sun: 0xfff1d6, sunI: 2.35, cLit: 0xfff9ee, cShd: 0x9eb4cc, hSky: 0xdcebf7, hGnd: 0xc9a16d, hI: 1.15, envI: 0.72, fogD: 0.0042, exp: 1.04, night: 0.0, twi: 0.12 },
-  { t: 0.50, top: 0x2c6eb2, mid: 0x7cb4e0, hor: 0xe6e0cf, gnd: 0xd2a870, sun: 0xfff6e5, sunI: 2.55, cLit: 0xffffff, cShd: 0x9eb6d1, hSky: 0xe3f0fa, hGnd: 0xd2a870, hI: 1.25, envI: 0.78, fogD: 0.0038, exp: 1.02, night: 0.0, twi: 0.0 },
-  { t: 0.66, top: 0x4a7ea8, mid: 0xdca977, hor: 0xf4cfa0, gnd: 0xb98c58, sun: 0xffdfb0, sunI: 2.15, cLit: 0xffe8c7, cShd: 0x877b8f, hSky: 0xd9e8f5, hGnd: 0xd4a46a, hI: 1.12, envI: 0.70, fogD: 0.0050, exp: 1.08, night: 0.0, twi: 0.45 },
-  { t: 0.75, top: 0x223863, mid: 0xc96c45, hor: 0xf59d5e, gnd: 0x7d4c32, sun: 0xff9f59, sunI: 1.50, cLit: 0xffb37a, cShd: 0x5c4766, hSky: 0xe09673, hGnd: 0x7d4c32, hI: 0.78, envI: 0.44, fogD: 0.0060, exp: 1.12, night: 0.32, twi: 1.0 },
-  { t: 0.82, top: 0x0c152e, mid: 0x2a274d, hor: 0x5c374e, gnd: 0x1d161c, sun: 0x8ea8e0, sunI: 0.58, cLit: 0x615278, cShd: 0x211e38, hSky: 0x2c385e, hGnd: 0x1d161c, hI: 0.46, envI: 0.22, fogD: 0.0065, exp: 0.98, night: 0.88, twi: 0.35 },
-  { t: 1.00, top: 0x050a18, mid: 0x0d1b33, hor: 0x16243d, gnd: 0x141118, sun: 0x8fb0e8, sunI: 0.62, cLit: 0x3b4f78, cShd: 0x0f1629, hSky: 0x22365c, hGnd: 0x141118, hI: 0.42, envI: 0.18, fogD: 0.0066, exp: 0.96, night: 1.0, twi: 0.0 },
+  { t: 0.00, top: 0x050a18, mid: 0x0d1b33, hor: 0x16243d, gnd: 0x141118, sun: 0x8fb0e8, sunI: 0.62, cLit: 0x3b4f78, cShd: 0x0f1629, hSky: 0x22365c, hGnd: 0x141118, hI: 0.42, envI: 0.18, fogD: 0.0022, exp: 0.96, night: 1.0, twi: 0.0 },
+  { t: 0.20, top: 0x0a1328, mid: 0x1f2847, hor: 0x3f324d, gnd: 0x1e181e, sun: 0x9ab0e0, sunI: 0.55, cLit: 0x5c537a, cShd: 0x1f2036, hSky: 0x2d3c61, hGnd: 0x1e181e, hI: 0.45, envI: 0.20, fogD: 0.0021, exp: 0.98, night: 0.92, twi: 0.22 },
+  { t: 0.26, top: 0x2a4570, mid: 0xb86f5e, hor: 0xf5ad76, gnd: 0x8a5e3c, sun: 0xffb878, sunI: 1.55, cLit: 0xffd0a1, cShd: 0x70586d, hSky: 0xd9a895, hGnd: 0x8a5e3c, hI: 0.85, envI: 0.50, fogD: 0.0019, exp: 1.08, night: 0.22, twi: 0.92 },
+  { t: 0.36, top: 0x3c79b5, mid: 0x8ebde0, hor: 0xe8dfc8, gnd: 0xc9a16d, sun: 0xfff1d6, sunI: 2.35, cLit: 0xfff9ee, cShd: 0x9eb4cc, hSky: 0xdcebf7, hGnd: 0xc9a16d, hI: 1.15, envI: 0.72, fogD: 0.0014, exp: 1.04, night: 0.0, twi: 0.12 },
+  { t: 0.50, top: 0x2c6eb2, mid: 0x7cb4e0, hor: 0xe6e0cf, gnd: 0xd2a870, sun: 0xfff6e5, sunI: 2.55, cLit: 0xffffff, cShd: 0x9eb6d1, hSky: 0xe3f0fa, hGnd: 0xd2a870, hI: 1.25, envI: 0.78, fogD: 0.0012, exp: 1.02, night: 0.0, twi: 0.0 },
+  { t: 0.66, top: 0x4a7ea8, mid: 0xdca977, hor: 0xf4cfa0, gnd: 0xb98c58, sun: 0xffdfb0, sunI: 2.15, cLit: 0xffe8c7, cShd: 0x877b8f, hSky: 0xd9e8f5, hGnd: 0xd4a46a, hI: 1.12, envI: 0.70, fogD: 0.0017, exp: 1.08, night: 0.0, twi: 0.45 },
+  { t: 0.75, top: 0x223863, mid: 0xc96c45, hor: 0xf59d5e, gnd: 0x7d4c32, sun: 0xff9f59, sunI: 1.50, cLit: 0xffb37a, cShd: 0x5c4766, hSky: 0xe09673, hGnd: 0x7d4c32, hI: 0.78, envI: 0.44, fogD: 0.0020, exp: 1.12, night: 0.32, twi: 1.0 },
+  { t: 0.82, top: 0x0c152e, mid: 0x2a274d, hor: 0x5c374e, gnd: 0x1d161c, sun: 0x8ea8e0, sunI: 0.58, cLit: 0x615278, cShd: 0x211e38, hSky: 0x2c385e, hGnd: 0x1d161c, hI: 0.46, envI: 0.22, fogD: 0.0021, exp: 0.98, night: 0.88, twi: 0.35 },
+  { t: 1.00, top: 0x050a18, mid: 0x0d1b33, hor: 0x16243d, gnd: 0x141118, sun: 0x8fb0e8, sunI: 0.62, cLit: 0x3b4f78, cShd: 0x0f1629, hSky: 0x22365c, hGnd: 0x141118, hI: 0.42, envI: 0.18, fogD: 0.0022, exp: 0.96, night: 1.0, twi: 0.0 },
 ];
 
 const _tmpColorA = new THREE.Color();
@@ -448,10 +448,25 @@ function resolveCollisions(pos, radius = 0.45) {
       }
     }
   }
-  // Keep player inside the open-world basin bounds
-  const worldLimit = 210;
+  // Keep player inside the huge desert valley & mountain ring
+  // (northern valley pass stays wide open so you can cross to the other side!)
+  const worldLimit = 560;
   pos.x = THREE.MathUtils.clamp(pos.x, -worldLimit, worldLimit);
   pos.z = THREE.MathUtils.clamp(pos.z, -worldLimit, worldLimit);
+
+  // Softly prevent climbing sheer high mountain walls (> 32m) while allowing walking foothills & north pass
+  const hHere = town.getTerrainHeight(pos.x, pos.z);
+  if (hHere > 32) {
+    const step = 1.6;
+    const gx = town.getTerrainHeight(pos.x + step, pos.z) - town.getTerrainHeight(pos.x - step, pos.z);
+    const gz = town.getTerrainHeight(pos.x, pos.z + step) - town.getTerrainHeight(pos.x, pos.z - step);
+    const gLen = Math.hypot(gx, gz);
+    if (gLen > 0.01) {
+      const push = Math.min(2.2, (hHere - 32) * 0.6 + 0.35);
+      pos.x -= (gx / gLen) * push;
+      pos.z -= (gz / gLen) * push;
+    }
+  }
 }
 
 // --- HUD disabled for clean view ---
