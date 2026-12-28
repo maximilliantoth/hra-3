@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=33';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=34';
 
 // Deterministic PRNG
 function mulberry32(seed) {
@@ -60,48 +60,48 @@ function createHorseCoatPBR(baseHex, accentHex, highlightHex, seed = 1) {
     cCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
   }
 
-  // Organic horse coat dapples
-  for (let i = 0; i < 120; i++) {
+  // High-contrast organic horse coat dapples
+  for (let i = 0; i < 160; i++) {
     const x = rand() * size;
-    const y = rand() * size * 0.85;
-    const r = 10 + rand() * 28;
-    const bright = rand() > 0.42;
+    const y = rand() * size * 0.9;
+    const r = 8 + rand() * 24;
+    const bright = rand() > 0.44;
     const cg = cCtx.createRadialGradient(x, y, 0, x, y, r);
-    cg.addColorStop(0, bright ? 'rgba(255,235,205,0.13)' : 'rgba(24,12,6,0.14)');
+    cg.addColorStop(0, bright ? 'rgba(255,240,215,0.22)' : 'rgba(18,9,4,0.24)');
     cg.addColorStop(1, 'rgba(0,0,0,0)');
     cCtx.fillStyle = cg;
     cCtx.fillRect(x - r, y - r, r * 2, r * 2);
 
     const rg = rCtx.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, bright ? 'rgba(110,110,110,0.45)' : 'rgba(182,182,182,0.4)');
+    rg.addColorStop(0, bright ? 'rgba(92,92,92,0.55)' : 'rgba(198,198,198,0.5)');
     rg.addColorStop(1, 'rgba(156,156,156,0)');
     rCtx.fillStyle = rg;
     rCtx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
-  // Thousands of fine directional hair strands for tactile close-up detail
-  for (let i = 0; i < 11000; i++) {
+  // Rich, visible directional fur & coat hair strands (albedo + deep bump + roughness)
+  for (let i = 0; i < 20000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const len = 5 + rand() * 14;
-    const dx = (rand() - 0.5) * 3.0;
+    const len = 7 + rand() * 18;
+    const dx = (rand() - 0.5) * 4.5;
     const bright = rand() > 0.46;
-    cCtx.strokeStyle = bright ? 'rgba(255,235,205,0.11)' : 'rgba(22,10,5,0.14)';
-    cCtx.lineWidth = 0.7 + rand() * 0.9;
+    cCtx.strokeStyle = bright ? 'rgba(255,242,220,0.22)' : 'rgba(18,9,4,0.26)';
+    cCtx.lineWidth = 0.9 + rand() * 1.3;
     cCtx.beginPath();
     cCtx.moveTo(x, y);
-    cCtx.lineTo(x + dx, y + len);
+    cCtx.quadraticCurveTo(x + dx * 0.6, y + len * 0.5, x + dx, y + len);
     cCtx.stroke();
 
-    hCtx.strokeStyle = bright ? 'rgba(218,218,218,0.42)' : 'rgba(52,52,52,0.42)';
-    hCtx.lineWidth = 0.9;
+    hCtx.strokeStyle = bright ? 'rgba(242,242,242,0.68)' : 'rgba(30,30,30,0.68)';
+    hCtx.lineWidth = 1.0 + rand() * 0.9;
     hCtx.beginPath();
     hCtx.moveTo(x, y);
     hCtx.lineTo(x + dx, y + len);
     hCtx.stroke();
 
-    rCtx.strokeStyle = bright ? 'rgba(105,105,105,0.35)' : 'rgba(188,188,188,0.35)';
-    rCtx.lineWidth = 0.9;
+    rCtx.strokeStyle = bright ? 'rgba(88,88,88,0.5)' : 'rgba(210,210,210,0.5)';
+    rCtx.lineWidth = 1.1;
     rCtx.beginPath();
     rCtx.moveTo(x, y);
     rCtx.lineTo(x + dx, y + len);
@@ -111,8 +111,9 @@ function createHorseCoatPBR(baseHex, accentHex, highlightHex, seed = 1) {
   const finalize = (canvas, isColor) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.repeat.set(2, 1);
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 2);
+    tex.anisotropy = 8;
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.needsUpdate = true;
     return tex;
@@ -150,10 +151,11 @@ export const HORSE_PRESETS = [
     coatHex: '#e8e2d8',
     accentHex: '#b9b1a5',
     highlightHex: '#fcf9f4',
+    maneHex: '#d5cdc0',
     saddleHex: '#59321b',
     blanketHex: '#8d2f23',
-    roughness: 0.62,
-    metalness: 0.03,
+    roughness: 0.66,
+    metalness: 0.02,
     envMapIntensity: 1.25,
     topSpeed: 15.2,
     jumpPower: 8.9,
@@ -166,10 +168,11 @@ export const HORSE_PRESETS = [
     coatHex: '#35302d',
     accentHex: '#1f1b19',
     highlightHex: '#7d736b',
+    maneHex: '#1b1816',
     saddleHex: '#592919',
     blanketHex: '#c7953e',
-    roughness: 0.46,
-    metalness: 0.09,
+    roughness: 0.5,
+    metalness: 0.08,
     envMapIntensity: 1.55,
     topSpeed: 16.2,
     jumpPower: 9.2,
@@ -182,10 +185,11 @@ export const HORSE_PRESETS = [
     coatHex: '#8f4c28',
     accentHex: '#572b14',
     highlightHex: '#da9464',
+    maneHex: '#2b1b12',
     saddleHex: '#4b2a16',
     blanketHex: '#2f6b6c',
-    roughness: 0.58,
-    metalness: 0.04,
+    roughness: 0.62,
+    metalness: 0.03,
     envMapIntensity: 1.3,
     topSpeed: 15.6,
     jumpPower: 9.0,
@@ -224,14 +228,20 @@ function loadHorseGLB() {
   return cachedHorsePromise;
 }
 
-// Fitted Western saddle perched cleanly on the Horse.glb back
+// Sculpted curved Western leather saddle (NO blocky boxes!)
 function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
   const g = new THREE.Group();
   g.name = 'WesternSaddle';
 
-  // Saddle blanket draped over back
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a44a,
+    roughness: 0.28,
+    metalness: 0.9,
+  });
+
+  // Contoured woven saddle blanket draped smoothly over the back
   const blanket = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.32, 0.32, 0.68, 16, 1, true, -Math.PI * 0.44, Math.PI * 0.88),
+    new THREE.CylinderGeometry(0.325, 0.325, 0.7, 22, 1, true, -Math.PI * 0.45, Math.PI * 0.9),
     blanketMat
   );
   blanket.rotation.x = Math.PI / 2;
@@ -241,57 +251,202 @@ function buildWesternSaddle(saddleMat, blanketMat, metalMat) {
   blanket.castShadow = true;
   g.add(blanket);
 
-  // Side leather skirts + stirrup straps & metal irons hanging DOWN on both sides
+  // Rounded leather skirts & tapered stirrup fenders hugging the barrel
+  const skirtShape = new THREE.Shape();
+  skirtShape.moveTo(-0.24, 0.06);
+  skirtShape.quadraticCurveTo(0, 0.12, 0.24, 0.06);
+  skirtShape.quadraticCurveTo(0.28, -0.12, 0.2, -0.22);
+  skirtShape.quadraticCurveTo(0, -0.26, -0.2, -0.22);
+  skirtShape.quadraticCurveTo(-0.28, -0.12, -0.24, 0.06);
+  const skirtGeo = new THREE.ExtrudeGeometry(skirtShape, {
+    depth: 0.032,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.012,
+    bevelSegments: 3,
+  });
+  skirtGeo.center();
+
+  const fenderShape = new THREE.Shape();
+  fenderShape.moveTo(-0.045, 0.22);
+  fenderShape.lineTo(0.045, 0.22);
+  fenderShape.quadraticCurveTo(0.085, 0.0, 0.065, -0.16);
+  fenderShape.quadraticCurveTo(0, -0.22, -0.065, -0.16);
+  fenderShape.quadraticCurveTo(-0.085, 0.0, -0.045, 0.22);
+  const fenderGeo = new THREE.ExtrudeGeometry(fenderShape, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+  });
+  fenderGeo.center();
+
   [-1, 1].forEach((side) => {
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.46), saddleMat);
-    skirt.position.set(side * 0.31, -0.1, 0.0);
-    skirt.rotation.z = side * 0.26;
+    const skirt = new THREE.Mesh(skirtGeo, saddleMat);
+    skirt.position.set(side * 0.305, -0.08, -0.01);
+    skirt.rotation.y = side * (Math.PI / 2);
+    skirt.rotation.z = side * -0.32;
     skirt.castShadow = true;
     g.add(skirt);
 
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.44, 0.055), saddleMat);
-    strap.position.set(side * 0.34, -0.34, 0.06);
-    strap.rotation.z = side * 0.08;
-    g.add(strap);
+    // Antique brass decorative concho rivets on skirt
+    [-0.14, 0.14].forEach((cz) => {
+      const concho = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 12), brassMat);
+      concho.rotation.z = Math.PI / 2;
+      concho.position.set(side * 0.34, -0.12, cz);
+      g.add(concho);
+    });
 
-    const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.014, 6, 10), metalMat);
-    stirrup.position.set(side * 0.36, -0.57, 0.06);
+    // Sculpted leather fender + strap
+    const fender = new THREE.Mesh(fenderGeo, saddleMat);
+    fender.position.set(side * 0.345, -0.3, 0.055);
+    fender.rotation.y = side * (Math.PI / 2);
+    fender.rotation.z = side * -0.1;
+    fender.castShadow = true;
+    g.add(fender);
+
+    // Curved metal stirrup iron
+    const stirrup = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.014, 8, 16), metalMat);
+    stirrup.position.set(side * 0.36, -0.54, 0.055);
     stirrup.rotation.y = Math.PI / 2;
-    stirrup.scale.set(0.8, 1.1, 1);
+    stirrup.scale.set(0.82, 1.15, 1);
+    stirrup.castShadow = true;
     g.add(stirrup);
   });
 
-  // Cinch belt wrapping down around the belly
-  const cinch = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.022, 6, 18), saddleMat);
+  // Rounded leather cinch girth wrapping under the belly
+  const cinch = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.024, 8, 22), saddleMat);
   cinch.scale.set(0.95, 1.12, 1.0);
   cinch.position.set(0, -0.3, 0.1);
   g.add(cinch);
 
-  // Seat cushion, pommel + horn, cantle
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.44), saddleMat);
-  seat.position.set(0, 0.1, -0.01);
+  // Sculpted curved dished leather saddle seat (organic beveled shape)
+  const seatShape = new THREE.Shape();
+  seatShape.moveTo(-0.14, 0.21);
+  seatShape.quadraticCurveTo(0, 0.25, 0.14, 0.21);
+  seatShape.quadraticCurveTo(0.21, 0.0, 0.16, -0.2);
+  seatShape.quadraticCurveTo(0, -0.26, -0.16, -0.2);
+  seatShape.quadraticCurveTo(-0.21, 0.0, -0.14, 0.21);
+  const seatGeo = new THREE.ExtrudeGeometry(seatShape, {
+    depth: 0.055,
+    bevelEnabled: true,
+    bevelThickness: 0.028,
+    bevelSize: 0.025,
+    bevelSegments: 4,
+  });
+  const seat = new THREE.Mesh(seatGeo, saddleMat);
+  seat.rotation.x = Math.PI / 2;
+  seat.position.set(0, 0.13, -0.02);
   seat.castShadow = true;
+  seat.receiveShadow = true;
   g.add(seat);
 
-  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.18, 0.14, 12), saddleMat);
-  pommel.position.set(0, 0.17, 0.18);
-  pommel.rotation.x = 0.24;
+  // Rounded curved leather pommel swell + wrapped horn
+  const pommel = new THREE.Mesh(
+    new THREE.TorusGeometry(0.145, 0.052, 12, 20, Math.PI),
+    saddleMat
+  );
+  pommel.position.set(0, 0.13, 0.19);
+  pommel.rotation.x = 0.22;
+  pommel.castShadow = true;
   g.add(pommel);
 
-  const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.038, 0.11, 8), saddleMat);
-  horn.position.set(0, 0.27, 0.21);
+  const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.042, 0.11, 14), saddleMat);
+  horn.position.set(0, 0.3, 0.22);
+  horn.castShadow = true;
   g.add(horn);
-  const hornCap = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), saddleMat);
-  hornCap.scale.set(1.0, 0.55, 1.0);
-  hornCap.position.set(0, 0.325, 0.215);
+  const hornCollar = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.008, 8, 14), brassMat);
+  hornCollar.rotation.x = Math.PI / 2;
+  hornCollar.position.set(0, 0.26, 0.22);
+  g.add(hornCollar);
+  const hornCap = new THREE.Mesh(new THREE.SphereGeometry(0.044, 14, 12), saddleMat);
+  hornCap.scale.set(1.05, 0.52, 1.05);
+  hornCap.position.set(0, 0.355, 0.224);
   g.add(hornCap);
 
-  const cantle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.065), saddleMat);
-  cantle.position.set(0, 0.19, -0.23);
-  cantle.rotation.x = -0.36;
+  // Coiled leather lasso rope strapped beside the horn
+  const lassoMat = new THREE.MeshStandardMaterial({ color: 0xb99a69, roughness: 0.94 });
+  const lasso = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.014, 8, 18), lassoMat);
+  lasso.position.set(0.19, 0.15, 0.19);
+  lasso.rotation.y = Math.PI * 0.35;
+  lasso.rotation.x = 0.25;
+  lasso.castShadow = true;
+  g.add(lasso);
+
+  // Curved rounded leather cantle bowl
+  const cantle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.155, 0.044, 12, 20, Math.PI),
+    saddleMat
+  );
+  cantle.position.set(0, 0.14, -0.23);
+  cantle.rotation.x = -0.45;
+  cantle.castShadow = true;
   g.add(cantle);
 
   return g;
+}
+
+// Sculpted flowing mane hair strands & multi-lock tail attached to modelPivot
+function buildHorseManeAndTail(maneMat) {
+  const maneGroup = new THREE.Group();
+  maneGroup.name = 'HorseMane';
+
+  // Layered curved hair locks cascading along the upper neck crest
+  const lockCount = 11;
+  for (let i = 0; i < lockCount; i++) {
+    const t = i / (lockCount - 1);
+    const zPos = 0.34 + t * 0.72;
+    const yPos = 1.98 + Math.sin(t * Math.PI * 0.72) * 0.56;
+    const side = i % 2 === 0 ? 1 : -1;
+    const len = 0.32 + (1 - Math.abs(t - 0.45)) * 0.24;
+
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, yPos, zPos),
+      new THREE.Vector3(side * 0.11, yPos - len * 0.35, zPos - 0.06),
+      new THREE.Vector3(side * 0.16, yPos - len * 0.82, zPos - 0.12),
+    ]);
+    const strand = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, 8, 0.046 - t * 0.012, 6, false),
+      maneMat
+    );
+    strand.castShadow = true;
+    maneGroup.add(strand);
+  }
+
+  // Soft forelock tuft sweeping across the forehead
+  const foreCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 2.7, 1.05),
+    new THREE.Vector3(0.03, 2.55, 1.2),
+    new THREE.Vector3(0.04, 2.38, 1.28),
+  ]);
+  const forelock = new THREE.Mesh(new THREE.TubeGeometry(foreCurve, 7, 0.036, 6, false), maneMat);
+  maneGroup.add(forelock);
+
+  // Flowing multi-strand layered horse tail
+  const tailGroup = new THREE.Group();
+  tailGroup.name = 'HorseTail';
+  tailGroup.position.set(0, 1.72, -1.08);
+  const tailLocks = [
+    { x: 0, z: -0.26, len: 1.05, r: 0.068 },
+    { x: -0.05, z: -0.22, len: 0.96, r: 0.054 },
+    { x: 0.05, z: -0.22, len: 0.96, r: 0.054 },
+    { x: -0.08, z: -0.16, len: 0.82, r: 0.042 },
+    { x: 0.08, z: -0.16, len: 0.82, r: 0.042 },
+  ];
+  tailLocks.forEach((tl, idx) => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(tl.x * 0.8, -tl.len * 0.38, tl.z * 0.72),
+      new THREE.Vector3(tl.x * 1.15, -tl.len * 0.82, tl.z * 1.05 - (idx % 2) * 0.04),
+      new THREE.Vector3(tl.x * 1.2, -tl.len, tl.z * 1.18),
+    ]);
+    const lock = new THREE.Mesh(new THREE.TubeGeometry(curve, 10, tl.r, 6, false), maneMat);
+    lock.castShadow = true;
+    tailGroup.add(lock);
+  });
+
+  return { maneGroup, tailGroup };
 }
 
 export function createHorse(preset, x, z, rotY = 0) {
@@ -319,26 +474,37 @@ export function createHorse(preset, x, z, rotY = 0) {
   const modelPivot = new THREE.Group();
   root.add(modelPivot);
 
-  // High-detail PBR coat material (bumpMap avoids tangent-space black artifacts on morph-target GLBs)
+  // High-detail PBR fur coat material (crisp hair strands + deep bumpMap)
   const coatPBR = createHorseCoatPBR(preset.coatHex, preset.accentHex, preset.highlightHex, preset.seed);
   const coatMat = new THREE.MeshStandardMaterial({
     map: coatPBR.map,
     bumpMap: coatPBR.bumpMap,
-    bumpScale: 0.038,
+    bumpScale: 0.095,
     roughnessMap: coatPBR.roughnessMap,
-    roughness: preset.roughness ?? 0.62,
-    metalness: preset.metalness ?? 0.04,
+    roughness: preset.roughness ?? 0.66,
+    metalness: preset.metalness ?? 0.03,
     envMapIntensity: preset.envMapIntensity ?? 1.3,
     flatShading: false,
     vertexColors: false,
+  });
+
+  // Layered mane & tail hair PBR material
+  const manePBR = createHorseCoatPBR(preset.maneHex || '#241812', preset.accentHex, preset.highlightHex, preset.seed + 55);
+  const maneMat = new THREE.MeshStandardMaterial({
+    map: manePBR.map,
+    bumpMap: manePBR.bumpMap,
+    bumpScale: 0.12,
+    roughness: 0.78,
+    metalness: 0.04,
   });
 
   const saddlePBR = createLeatherPBR(preset.saddleHex, preset.seed + 17);
   const saddleMat = new THREE.MeshStandardMaterial({
     map: saddlePBR.map,
     normalMap: saddlePBR.normalMap,
+    normalScale: new THREE.Vector2(1.25, 1.25),
     roughnessMap: saddlePBR.roughnessMap,
-    roughness: 1.0,
+    roughness: 0.92,
     metalness: 0.08,
   });
 
@@ -360,11 +526,15 @@ export function createHorse(preset, x, z, rotY = 0) {
     roughness: 1.0,
   });
 
-  // Fitted saddle perched at natural back height for the larger heroic horse
+  // Fitted sculpted leather saddle perched at natural back height
   const saddleGroup = buildWesternSaddle(saddleMat, blanketMat, metalMat);
   saddleGroup.scale.setScalar(1.42);
   saddleGroup.position.set(0, 2.16, -0.02);
   modelPivot.add(saddleGroup);
+
+  // Flowing sculpted mane hair & multi-lock tail
+  const { maneGroup, tailGroup } = buildHorseManeAndTail(maneMat);
+  modelPivot.add(maneGroup, tailGroup);
 
   // Anchor where rider's hips sit directly on the saddle seat
   const seatAnchor = new THREE.Object3D();
@@ -492,7 +662,13 @@ export function createHorse(preset, x, z, rotY = 0) {
     const blend = Math.min(1, dt * 8);
 
     if (loaded && mixer && runAction) {
-      if (!isGrounded) {
+      // Subtle breeze & gallop sway on the flowing mane hair & layered tail
+    const breeze = Math.sin(idleTime * (2.0 + speedRatio * 5.0) + idlePhaseOffset);
+    maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08);
+    tailGroup.rotation.z = Math.sin(idleTime * 1.65 + idlePhaseOffset) * (0.14 + speedRatio * 0.1);
+    tailGroup.rotation.x = lerp(tailGroup.rotation.x, speedRatio * 0.55, blend);
+
+    if (!isGrounded) {
         runAction.timeScale = 0.9;
         mixer.update(dt);
       } else if (speedRatio < 0.05) {
@@ -518,6 +694,12 @@ export function createHorse(preset, x, z, rotY = 0) {
         mixer.update(dt);
       }
     }
+
+    // Subtle breeze & gallop sway on the flowing mane hair & layered tail
+    const breeze = Math.sin(idleTime * (2.0 + speedRatio * 5.0) + idlePhaseOffset);
+    maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08);
+    tailGroup.rotation.z = Math.sin(idleTime * 1.65 + idlePhaseOffset) * (0.14 + speedRatio * 0.1);
+    tailGroup.rotation.x = lerp(tailGroup.rotation.x, speedRatio * 0.55, blend);
 
     if (!isGrounded) {
       const ascend = clamp(velY / 8.0, -1, 1);
