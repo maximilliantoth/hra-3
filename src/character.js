@@ -6,7 +6,7 @@ import {
   createLeatherPBR,
   createMetalPBR,
   createWoodPlankPBR,
-} from './textures.js?v=22';
+} from './textures.js?v=23';
 
 function makeFabricMaterial(pbr, { sheenHex = 0xeed9be, ...extra } = {}) {
   return new THREE.MeshPhysicalMaterial({
@@ -494,6 +494,108 @@ function createNeckBandana(scarfMat) {
   return { group: g, tailPivot };
 }
 
+// Realistic weathered leather cowboy satchel / pouch with spring-sway pivot
+function createLeatherSatchel(leatherMat, darkLeatherMat, brassMat) {
+  const mount = new THREE.Group();
+  mount.name = 'LeatherSatchelMount';
+
+  // Pivots at belt/strap ring so satchel swings naturally when walking, running & jumping
+  const pivot = new THREE.Group();
+  pivot.position.set(0, 0.015, 0);
+  mount.add(pivot);
+
+  // Brass mounting ring & leather loop tab
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.004, 8, 16), brassMat);
+  ring.rotation.y = Math.PI / 2;
+  pivot.add(ring);
+
+  const loopTab = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.045, 0.022), darkLeatherMat);
+  loopTab.position.set(0, -0.022, 0);
+  pivot.add(loopTab);
+
+  // Rounded organic satchel body (beveled ExtrudeGeometry)
+  const bodyShape = new THREE.Shape();
+  const bw = 0.092;
+  const bh = 0.145;
+  bodyShape.moveTo(-bw + 0.02, 0);
+  bodyShape.lineTo(bw - 0.02, 0);
+  bodyShape.quadraticCurveTo(bw, 0, bw, -0.02);
+  bodyShape.lineTo(bw, -bh + 0.028);
+  bodyShape.quadraticCurveTo(bw, -bh, bw - 0.028, -bh);
+  bodyShape.lineTo(-bw + 0.028, -bh);
+  bodyShape.quadraticCurveTo(-bw, -bh, -bw, -bh + 0.028);
+  bodyShape.lineTo(-bw, -0.02);
+  bodyShape.quadraticCurveTo(-bw, 0, -bw + 0.02, 0);
+
+  const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: 0.056,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+  });
+  bodyGeo.translate(0, 0, -0.028);
+  const body = new THREE.Mesh(bodyGeo, leatherMat);
+  body.rotation.y = Math.PI / 2;
+  body.position.set(0.018, -0.036, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  pivot.add(body);
+
+  // Dark gusset side panel seam for realistic depth/shading
+  const gusset = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.132, 0.174), darkLeatherMat);
+  gusset.position.set(0.018, -0.106, 0);
+  pivot.add(gusset);
+
+  // Curved overlapping top leather flap
+  const flapShape = new THREE.Shape();
+  flapShape.moveTo(-bw, 0);
+  flapShape.lineTo(bw, 0);
+  flapShape.lineTo(bw * 0.96, -0.068);
+  flapShape.quadraticCurveTo(0, -0.098, -bw * 0.96, -0.068);
+  flapShape.closePath();
+
+  const flapGeo = new THREE.ExtrudeGeometry(flapShape, {
+    depth: 0.014,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+  });
+  const flap = new THREE.Mesh(flapGeo, darkLeatherMat);
+  flap.rotation.y = Math.PI / 2;
+  flap.rotation.z = 0.06;
+  flap.position.set(0.053, -0.032, 0);
+  flap.castShadow = true;
+  flap.receiveShadow = true;
+  pivot.add(flap);
+
+  // Two leather closure straps + antique brass buckles & rivets
+  [-0.046, 0.046].forEach((sz) => {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.092, 0.02), darkLeatherMat);
+    strap.position.set(0.063, -0.088, sz);
+    pivot.add(strap);
+
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.022, 0.026), brassMat);
+    buckle.position.set(0.066, -0.104, sz);
+    pivot.add(buckle);
+
+    const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 8), brassMat);
+    rivet.position.set(0.067, -0.054, sz);
+    pivot.add(rivet);
+  });
+
+  // Brass side D-ring rivets
+  [-0.088, 0.088].forEach((sz) => {
+    const stud = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.014, 10), brassMat);
+    stud.rotation.x = Math.PI / 2;
+    stud.position.set(0.022, -0.045, sz);
+    pivot.add(stud);
+  });
+
+  return { group: mount, pivot };
+}
+
 // Western leather gun belt + holster + revolver mounted cleanly to Hips bone
 function createGunBeltRig(beltMat, brassMat, woodMat, steelMat) {
   const g = new THREE.Group();
@@ -595,6 +697,14 @@ export function createOldShatterhandCharacter() {
     sheenHex: 0xff8070,
     side: THREE.DoubleSide,
   });
+  const satchelLeatherMat = makePBRMaterial(createLeatherPBR('#6e4220', 640), {
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    metalness: 0.06,
+  });
+  const satchelDarkMat = makePBRMaterial(createLeatherPBR('#3d2311', 641), {
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    metalness: 0.08,
+  });
   const brassMat = makePBRMaterial(createMetalPBR('#d4a44a', 915, 0.2, 0.38), {
     metalness: 0.92,
     normalScale: new THREE.Vector2(0.35, 0.35),
@@ -633,6 +743,11 @@ export function createOldShatterhandCharacter() {
   let mixer = null;
   let actions = null;
   let bandanaTailPivot = null;
+  let satchelPivot = null;
+  let satchelAngleZ = 0;
+  let satchelVelZ = 0;
+  let satchelAngleX = 0;
+  let satchelVelX = 0;
   let bandanaTime = 0;
   let loaded = false;
   let wasGrounded = true;
@@ -681,17 +796,20 @@ export function createOldShatterhandCharacter() {
         if (node.material) {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           mats.forEach((m) => {
-            m.envMapIntensity = 0.85;
+            m.envMapIntensity = 0.88;
             const mName = (m.name || '').toLowerCase();
             if (m.color) {
               if (mName.includes('visor')) {
                 m.color.setHex(0x6e4726);
+                if (typeof m.roughness === 'number') m.roughness = 0.22;
+                if (typeof m.metalness === 'number') m.metalness = 0.78;
               } else {
                 m.color.setHex(0xc89b6e);
+                if (typeof m.roughness === 'number') m.roughness = Math.max(0.55, m.roughness);
               }
             }
             if (m.map && !mName.includes('visor')) {
-              m.color.setRGB(1.45, 1.12, 0.78);
+              m.color.setRGB(1.42, 1.09, 0.76);
             }
             m.needsUpdate = true;
           });
@@ -743,6 +861,12 @@ export function createOldShatterhandCharacter() {
       const beltRig = createGunBeltRig(mediumBrownLeatherMat, brassMat, woodStockMat, steelMat);
       alignAttachmentToRootSpace(beltRig, hipsBone, new THREE.Vector3(0, 0.02, 0.0));
       hipsBone.add(beltRig);
+
+      // Attach realistic swaying leather satchel on right hip (opposite the holster)
+      const satchel = createLeatherSatchel(satchelLeatherMat, satchelDarkMat, brassMat);
+      alignAttachmentToRootSpace(satchel.group, hipsBone, new THREE.Vector3(0.205, 0.0, -0.015));
+      hipsBone.add(satchel.group);
+      satchelPivot = satchel.pivot;
     }
 
     mixer = new THREE.AnimationMixer(model);
@@ -799,8 +923,37 @@ export function createOldShatterhandCharacter() {
     if (!wasGrounded && isGrounded) {
       landingTimer = 0.28;
       landingStrength = clamp(Math.abs(lastAirVelY) / 9.0, 0.3, 1.0);
+      // Impulse kick on satchel when hitting the ground
+      satchelVelZ += 2.2 * landingStrength;
+      satchelVelX -= 1.4 * landingStrength;
     }
     wasGrounded = isGrounded;
+
+    // Spring-damper physics sway for the leather satchel (walking, running, jumping & landing)
+    if (satchelPivot) {
+      const stride = isGrounded && speedRatio > 0.05
+        ? Math.sin(bandanaTime * (speedRatio > 0.72 ? 10.5 : 6.4))
+        : Math.sin(bandanaTime * 1.8) * 0.12;
+      const targetZ = !isGrounded
+        ? clamp(0.14 - velY * 0.04, -0.08, 0.42)
+        : 0.04 + speedRatio * 0.08 + Math.abs(stride) * speedRatio * 0.09;
+      const targetX = !isGrounded
+        ? clamp(-velY * 0.032, -0.22, 0.26)
+        : stride * speedRatio * 0.18;
+
+      const stiffness = 46;
+      const damping = 7.2;
+      satchelVelZ += (targetZ - satchelAngleZ) * stiffness * dt;
+      satchelVelZ *= Math.exp(-damping * dt);
+      satchelAngleZ += satchelVelZ * dt;
+
+      satchelVelX += (targetX - satchelAngleX) * stiffness * dt;
+      satchelVelX *= Math.exp(-damping * dt);
+      satchelAngleX += satchelVelX * dt;
+
+      satchelPivot.rotation.z = clamp(satchelAngleZ, -0.18, 0.55);
+      satchelPivot.rotation.x = clamp(satchelAngleX, -0.35, 0.35);
+    }
 
     let target = 'Idle';
     if (!isGrounded) {
