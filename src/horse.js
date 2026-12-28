@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=31';
+import { createLeatherPBR, createMetalPBR, createCanvasFabricPBR } from './textures.js?v=32';
 
 // Deterministic PRNG
 function mulberry32(seed) {
@@ -435,18 +435,19 @@ export function createHorse(preset, x, z, rotY = 0) {
       const targetHeight = 3.1;
       const normScale = isFinite(rawH) && rawH > 0.001 ? targetHeight / rawH : 0.015;
 
+      // Drop slightly so hooves always plant solidly on the ground (never floating)
       if (primaryMesh) {
         primaryMesh.position.set(-rawCX, -minY, -rawCZ);
         primaryMesh.rotation.set(0, 0, 0);
         primaryMesh.scale.setScalar(1);
       }
-      cloned.position.set(0, 0, 0);
+      cloned.position.set(0, -0.18, 0);
       cloned.rotation.set(0, 0, 0);
       cloned.scale.setScalar(normScale);
       modelPivot.add(cloned);
 
-      // Snap saddle & rider seat anchor directly to the measured spine height
-      const actualBackY = (backMaxY - minY) * normScale;
+      // Snap saddle & rider seat anchor directly to the measured spine height (matching grounded offset)
+      const actualBackY = (backMaxY - minY) * normScale - 0.18;
       const actualWidth = Math.max(0.65, rawW * normScale);
       const saddleScale = THREE.MathUtils.clamp(actualWidth * 1.65, 1.15, 1.55);
       saddleGroup.scale.setScalar(saddleScale);
@@ -457,8 +458,9 @@ export function createHorse(preset, x, z, rotY = 0) {
         mixer = new THREE.AnimationMixer(cloned);
         runAction = mixer.clipAction(gltf.animations[0]);
         runAction.play();
+        runAction.time = 0.0;
         runAction.timeScale = 0;
-        mixer.update(0.01);
+        mixer.update(0.0);
       }
 
       loaded = true;
@@ -467,100 +469,101 @@ export function createHorse(preset, x, z, rotY = 0) {
       console.warn('Horse.glb failed to load:', err);
     });
 
+  // Idle behavior state: stand planted, alternate breathing / grazing / pawing
+  let idleMode = 'graze'; // 'stand' | 'graze' | 'paw'
+  let idleModeTimer = 2.0 + Math.random() * 4.0;
+  let idlePhaseOffset = Math.random() * Math.PI * 2;
+
   function updateAnimation(dt, speedRatio, isGrounded, velY, elapsed) {
     idleTime += dt;
     const lerp = THREE.MathUtils.lerp;
     const clamp = THREE.MathUtils.clamp;
-    const blend = Math.min(1, dt * 10);
+    const blend = Math.min(1, dt * 8);
 
     if (loaded && mixer && runAction) {
       if (!isGrounded) {
         runAction.timeScale = 0.9;
+        mixer.update(dt);
       } else if (speedRatio < 0.05) {
-        runAction.timeScale = 0.0;
+        // When standing still, gently paw in 'paw' mode, otherwise stay firmly planted
+        if (idleMode === 'paw') {
+          runAction.timeScale = 0.72;
+          mixer.update(dt);
+          // Keep pawing within a short ground-contact oscillation rather than running full gallop
+          if (runAction.time > 0.24) {
+            runAction.time = 0.0;
+          }
+        } else {
+          runAction.timeScale = 0.0;
+          // Smoothly return to planted standing pose
+          runAction.time = lerp(runAction.time, 0.0, Math.min(1, dt * 6));
+          mixer.update(0.0);
+        }
       } else if (speedRatio < 0.52) {
         runAction.timeScale = lerp(runAction.timeScale, 1.15 + speedRatio * 0.9, blend);
+        mixer.update(dt);
       } else {
         runAction.timeScale = lerp(runAction.timeScale, 1.65 + speedRatio * 0.95, blend);
+        mixer.update(dt);
       }
-      mixer.update(dt);
     }
 
     if (!isGrounded) {
       const ascend = clamp(velY / 8.0, -1, 1);
       modelPivot.rotation.x = lerp(modelPivot.rotation.x, -ascend * 0.24, blend);
+      modelPivot.rotation.z = lerp(modelPivot.rotation.z, 0, blend);
       modelPivot.position.y = lerp(modelPivot.position.y, 0.04, blend);
       modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0, blend);
     } else if (speedRatio < 0.05) {
-      // Calm breathing idle
-      const breath = Math.sin(idleTime * 1.9);
-      modelPivot.rotation.x = lerp(modelPivot.rotation.x, 0, blend);
-      modelPivot.position.y = lerp(modelPivot.position.y, 0, blend);
-      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0 + breath * 0.008, blend);
+      // Firmly grounded idle: calm breathing, grazing/eating dip, or light hoof pawing
+      const breath = Math.sin(idleTime * 1.9 + idlePhaseOffset);
+      if (idleMode === 'graze') {
+        const chew = Math.sin(idleTime * 5.2 + idlePhaseOffset) * 0.025;
+        modelPivot.rotation.x = lerp(modelPivot.rotation.x, 0.14 + chew, Math.min(1, dt * 2.5));
+        modelPivot.rotation.z = lerp(modelPivot.rotation.z, Math.sin(idleTime * 1.1 + idlePhaseOffset) * 0.02, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, -0.06, Math.min(1, dt * 3));
+      } else if (idleMode === 'paw') {
+        const stomp = Math.sin(idleTime * 7.0 + idlePhaseOffset) * 0.03;
+        modelPivot.rotation.x = lerp(modelPivot.rotation.x, 0.03 + stomp, blend);
+        modelPivot.rotation.z = lerp(modelPivot.rotation.z, stomp * 0.6, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, -0.02, blend);
+      } else {
+        modelPivot.rotation.x = lerp(modelPivot.rotation.x, 0, Math.min(1, dt * 2.8));
+        modelPivot.rotation.z = lerp(modelPivot.rotation.z, Math.sin(idleTime * 0.7 + idlePhaseOffset) * 0.015, blend);
+        modelPivot.position.y = lerp(modelPivot.position.y, 0, blend);
+      }
+      modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0 + breath * 0.01, blend);
     } else {
       const freq = speedRatio < 0.52 ? 5.5 : 10.2;
       modelPivot.scale.y = lerp(modelPivot.scale.y, 1.0, blend);
       modelPivot.rotation.x = lerp(modelPivot.rotation.x, Math.sin(elapsed * freq) * speedRatio * 0.045, blend);
-      modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(elapsed * freq * 0.5)) * speedRatio * 0.05, blend);
+      modelPivot.rotation.z = lerp(modelPivot.rotation.z, 0, blend);
+      modelPivot.position.y = lerp(modelPivot.position.y, Math.abs(Math.sin(elapsed * freq * 0.5)) * speedRatio * 0.04, blend);
     }
   }
 
   function updateIdleAI(dt, elapsed, corralBounds, otherHorses, getTerrainHeight) {
-    if (hasLeftCorral) {
-      currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0, Math.min(1, dt * 6));
-      updateAnimation(dt, currentSpeed, true, 0, elapsed);
-      const gy = getTerrainHeight(root.position.x, root.position.z);
-      root.position.y = THREE.MathUtils.lerp(root.position.y, gy, Math.min(1, dt * 12));
-      return;
-    }
-
-    // Peacefully stroll around inside the paddock
-    if (!wanderTarget) {
-      wanderPause -= dt;
-      currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0, Math.min(1, dt * 5));
-      if (wanderPause <= 0) {
-        for (let tries = 0; tries < 6; tries++) {
-          const tx = THREE.MathUtils.lerp(corralBounds.minX + 2.0, corralBounds.maxX - 2.0, Math.random());
-          const tz = THREE.MathUtils.lerp(corralBounds.minZ + 2.0, corralBounds.maxZ - 2.0, Math.random());
-          let clear = true;
-          for (const other of otherHorses) {
-            if (other === api) continue;
-            if (Math.hypot(tx - other.root.position.x, tz - other.root.position.z) < 3.0) {
-              clear = false;
-              break;
-            }
-          }
-          if (clear) {
-            wanderTarget = { x: tx, z: tz };
-            break;
-          }
-        }
-        if (!wanderTarget) wanderPause = 1.5;
-      }
-    } else {
-      const dx = wanderTarget.x - root.position.x;
-      const dz = wanderTarget.z - root.position.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 0.6) {
-        wanderTarget = null;
-        wanderPause = 3.0 + Math.random() * 5.0;
+    // Stay calmly standing on the ground in place — alternate grazing/eating, pawing & standing
+    currentSpeed = 0;
+    idleModeTimer -= dt;
+    if (idleModeTimer <= 0) {
+      const r = Math.random();
+      if (r < 0.45) {
+        idleMode = 'graze';
+        idleModeTimer = 4.5 + Math.random() * 5.0;
+      } else if (r < 0.75) {
+        idleMode = 'paw';
+        idleModeTimer = 1.8 + Math.random() * 2.2;
       } else {
-        const targetAngle = Math.atan2(dx, dz);
-        let diff = ((targetAngle - facing + Math.PI) % (Math.PI * 2)) - Math.PI;
-        if (diff < -Math.PI) diff += Math.PI * 2;
-        facing += diff * Math.min(1, dt * 3.0);
-        root.rotation.y = facing;
-
-        const walkSpeed = 2.4;
-        root.position.x += (dx / dist) * walkSpeed * dt;
-        root.position.z += (dz / dist) * walkSpeed * dt;
-        currentSpeed = THREE.MathUtils.lerp(currentSpeed, 0.42, Math.min(1, dt * 6));
+        idleMode = 'stand';
+        idleModeTimer = 3.0 + Math.random() * 4.0;
       }
     }
 
+    // Always snap firmly onto the exact terrain surface (never floating!)
     const gy = getTerrainHeight(root.position.x, root.position.z);
-    root.position.y = THREE.MathUtils.lerp(root.position.y, gy, Math.min(1, dt * 12));
-    updateAnimation(dt, currentSpeed, true, 0, elapsed);
+    root.position.y = gy;
+    updateAnimation(dt, 0, true, 0, elapsed);
   }
 
   const api = {
