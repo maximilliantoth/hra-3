@@ -11,7 +11,14 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=36';
+  createMeadowGrassPBR,
+  createForestFloorPBR,
+  createAlpineGranitePBR,
+  createTreeBarkPBR,
+  createPineFoliagePBR,
+  createLeafCanopyPBR,
+  createWaterRippleNormal,
+} from './textures.js?v=37';
 import { createClothSimulation } from './cloth.js?v=34';
 
 function makePBRMaterial(pbr, extra = {}) {
@@ -1485,6 +1492,7 @@ export function createWesternTown() {
   // plus gradual green meadow grass emerging inside the narrow northern valley pass
   const normAttr = terrainGeo.attributes.normal;
   const terrainColors = new Float32Array(posAttr.count * 3);
+  const biomeWeights = new Float32Array(posAttr.count * 4);
   const colSand = new THREE.Color(0xf2e2c8);
   const colTalus = new THREE.Color(0xd19c70);
   const colRock = new THREE.Color(0x9a5c3f);
@@ -1537,6 +1545,8 @@ export function createWesternTown() {
     const angVert = Math.atan2(vz, vx);
     const ringR = getRingRadius(angVert);
     const greenSideNorth = smoothstep(riverInfo.rCenterZ + 12, riverInfo.rCenterZ - 55, vz);
+    let wGranite = 0;
+    let wSnow = 0;
     if (y > 12 && greenSideNorth > 0.01 && rVert > ringR - 26) {
       const outDirX = rVert > 0.01 ? vx / rVert : 0;
       const outDirZ = rVert > 0.01 ? vz / rVert : 0;
@@ -1562,12 +1572,16 @@ export function createWesternTown() {
           tmpAlpineCol.lerp(colSnow, snowMix);
         }
         const hFade = smoothstep(12, 28, y);
+        wGranite = greenMtnMask * hFade * (1 - snowMix);
+        wSnow = greenMtnMask * hFade * snowMix;
         tmpTerrainCol.lerp(tmpAlpineCol, greenMtnMask * hFade);
       }
     }
 
     // Gradual desert -> dry olive -> green meadow grass inside the narrow northern valley & beyond the mountains
     const rawGrass = getValleyGrassFactor(vx, vz);
+    let wGrass = 0;
+    let wForest = 0;
     if (rawGrass > 0.001) {
       const slopeFade = 1 - smoothstep(0.24, 0.65, slope);
       const elevFade = 1 - smoothstep(22, 42, y);
@@ -1583,7 +1597,10 @@ export function createWesternTown() {
         if (eastF > 0.01) {
           tmpGrassCol.lerp(colForestFloor, eastF * 0.52);
         }
-        tmpTerrainCol.lerp(tmpGrassCol, smoothstep(0.0, 0.92, gMix));
+        const gBlend = smoothstep(0.0, 0.92, gMix);
+        wForest = gBlend * eastF * 0.85;
+        wGrass = gBlend * (1 - eastF * 0.85);
+        tmpTerrainCol.lerp(tmpGrassCol, gBlend);
       }
     }
 
@@ -1592,9 +1609,17 @@ export function createWesternTown() {
     if (serpInfo.serpNorm < 1.55) {
       const edgeMix = 1 - smoothstep(0.85, 1.5, serpInfo.serpNorm);
       const coreMix = 1 - smoothstep(0.45, 0.92, serpInfo.serpNorm);
+      const trailCut = Math.max(edgeMix * 0.6, coreMix);
+      wGrass *= 1 - trailCut;
+      wForest *= 1 - trailCut;
       tmpTerrainCol.lerp(colTrailEdge, edgeMix * 0.72);
       tmpTerrainCol.lerp(colTrailDirt, coreMix * 0.92);
     }
+
+    biomeWeights[i * 4] = wGrass;
+    biomeWeights[i * 4 + 1] = wForest;
+    biomeWeights[i * 4 + 2] = wGranite;
+    biomeWeights[i * 4 + 3] = wSnow;
 
     // Wet sandy bank & dark silt bed for the big border river and southern lake
     if (riverInfo.waterNorm < 1.55) {
@@ -1620,12 +1645,86 @@ export function createWesternTown() {
     terrainColors[i * 3 + 2] = tmpTerrainCol.b;
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(terrainColors, 3));
+  terrainGeo.setAttribute('aBiomeWeights', new THREE.BufferAttribute(biomeWeights, 4));
+
+  // Rich procedural PBR texture sets for green meadows, dense forest floor, alpine granite & foliage
+  const meadowPBR = createMeadowGrassPBR(1101, 1, 1);
+  const forestPBR = createForestFloorPBR(1111, 1, 1);
+  const granitePBR = createAlpineGranitePBR(1121, 1, 1);
+  const barkPBR = createTreeBarkPBR(1131, 1, 2);
+  const pinePBR = createPineFoliagePBR(1141, 2, 2);
+  const leafPBR = createLeafCanopyPBR(1151, 2, 2);
+  const waterRippleNorm = createWaterRippleNormal(1161, 26, 26);
+  const streamRippleNorm = createWaterRippleNormal(1165, 10, 10);
 
   const terrainMat = makePBRMaterial(sandPBR, {
     normalScale: new THREE.Vector2(1.35, 1.35),
     metalness: 0.0,
     vertexColors: true,
   });
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGrassMap = { value: meadowPBR.map };
+    shader.uniforms.uForestMap = { value: forestPBR.map };
+    shader.uniforms.uGraniteMap = { value: granitePBR.map };
+    shader.uniforms.uGrassRough = { value: meadowPBR.roughnessMap };
+    shader.uniforms.uForestRough = { value: forestPBR.roughnessMap };
+    shader.uniforms.uGraniteRough = { value: granitePBR.roughnessMap };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec4 aBiomeWeights;
+        varying vec4 vBiomeW;
+        varying vec2 vWorldUv;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vBiomeW = aBiomeWeights;
+        vWorldUv = position.xz * 0.045;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uGrassMap;
+        uniform sampler2D uForestMap;
+        uniform sampler2D uGraniteMap;
+        uniform sampler2D uGrassRough;
+        uniform sampler2D uForestRough;
+        uniform sampler2D uGraniteRough;
+        varying vec4 vBiomeW;
+        varying vec2 vWorldUv;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 gTex = texture2D(uGrassMap, vWorldUv * 1.15).rgb;
+        vec3 fTex = texture2D(uForestMap, vWorldUv * 1.35).rgb;
+        vec3 rTex = texture2D(uGraniteMap, vWorldUv * 0.65).rgb;
+        vec3 snowTex = vec3(0.92, 0.96, 1.0);
+        float wSum = clamp(vBiomeW.x + vBiomeW.y + vBiomeW.z + vBiomeW.w, 0.0, 1.0);
+        if (wSum > 0.001) {
+          vec3 blended = (gTex * vBiomeW.x + fTex * vBiomeW.y + rTex * vBiomeW.z + snowTex * vBiomeW.w) / max(0.001, wSum);
+          diffuseColor.rgb = mix(diffuseColor.rgb, blended * 1.12, wSum * 0.82);
+        }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float bSum = clamp(vBiomeW.x + vBiomeW.y + vBiomeW.z + vBiomeW.w, 0.0, 1.0);
+        if (bSum > 0.001) {
+          float gR = texture2D(uGrassRough, vWorldUv * 1.15).g;
+          float fR = texture2D(uForestRough, vWorldUv * 1.35).g;
+          float rR = texture2D(uGraniteRough, vWorldUv * 0.65).g;
+          float snR = 0.62;
+          float targetR = (gR * vBiomeW.x + fR * vBiomeW.y + rR * vBiomeW.z + snR * vBiomeW.w) / max(0.001, bSum);
+          roughnessFactor = mix(roughnessFactor, targetR, bSum * 0.78);
+        }`
+      );
+  };
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   group.add(terrain);
@@ -1647,6 +1746,8 @@ export function createWesternTown() {
   waterGeo.computeVertexNormals();
   const waterMat = new THREE.MeshPhysicalMaterial({
     color: 0x2a6e82,
+    normalMap: waterRippleNorm,
+    normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.08,
     metalness: 0.08,
     reflectivity: 1.0,
@@ -1706,6 +1807,8 @@ export function createWesternTown() {
   streamRibbonParts.forEach((g) => g.dispose());
   const streamWaterMat = new THREE.MeshPhysicalMaterial({
     color: 0x3b8ca3,
+    normalMap: streamRippleNorm,
+    normalScale: new THREE.Vector2(0.38, 0.38),
     roughness: 0.06,
     metalness: 0.06,
     reflectivity: 1.0,
@@ -1941,9 +2044,9 @@ export function createWesternTown() {
     { x: 292, z: -235, rTop: 26, rBot: 88, h: 155 },
     { x: 162, z: -338, rTop: 20, rBot: 82, h: 144 },
   ];
-  const peakNeutralMat = makePBRMaterial(createDesertRockPBR('#d8d8d8', 813, 3, 2), {
-    normalScale: new THREE.Vector2(1.45, 1.45),
-    aoMapIntensity: 0.9,
+  const peakNeutralMat = makePBRMaterial(createAlpineGranitePBR(1125, 3, 2), {
+    normalScale: new THREE.Vector2(1.65, 1.65),
+    aoMapIntensity: 0.92,
     vertexColors: true,
     roughness: 0.92,
   });
@@ -3050,7 +3153,13 @@ export function createWesternTown() {
   }
   const tallGrassGeo = mergeGeometries(tallGrassParts, false);
   tallGrassParts.forEach((g) => g.dispose());
-  const tallGrassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+  const tallGrassMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    normalMap: meadowPBR.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: meadowPBR.roughnessMap,
+    roughness: 0.92,
+  });
   const tallGrassMax = 4800;
   const tallGrassMesh = new THREE.InstancedMesh(tallGrassGeo, tallGrassMat, tallGrassMax);
   tallGrassMesh.receiveShadow = true;
@@ -3119,10 +3228,22 @@ export function createWesternTown() {
   const pineCrownGeo = mergeGeometries(pineCrownParts, false);
   pineCrownParts.forEach((g) => g.dispose());
 
-  const treeTrunkMat = makePBRMaterial(createWoodPlankPBR('#5a4332', 871, true, 1, 1), {
-    normalScale: new THREE.Vector2(0.8, 0.8),
+  const treeTrunkMat = makePBRMaterial(barkPBR, {
+    normalScale: new THREE.Vector2(1.6, 1.6),
+    aoMapIntensity: 0.82,
   });
-  const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+  const pineLeafMat = makePBRMaterial(pinePBR, {
+    color: 0xffffff,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    aoMapIntensity: 0.78,
+    roughness: 0.92,
+  });
+  const oakLeafMat = makePBRMaterial(leafPBR, {
+    color: 0xffffff,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    aoMapIntensity: 0.76,
+    roughness: 0.88,
+  });
 
   const pineMax = 1600;
   const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, treeTrunkMat, pineMax);
@@ -3209,7 +3330,7 @@ export function createWesternTown() {
 
   const oakMax = 650;
   const oakTrunks = new THREE.InstancedMesh(oakTrunkGeo, treeTrunkMat, oakMax);
-  const oakCrowns = new THREE.InstancedMesh(oakCrownGeo, pineLeafMat, oakMax);
+  const oakCrowns = new THREE.InstancedMesh(oakCrownGeo, oakLeafMat, oakMax);
   oakCrowns.castShadow = true;
   oakCrowns.receiveShadow = true;
   oakTrunks.receiveShadow = true;
@@ -3265,8 +3386,12 @@ export function createWesternTown() {
   group.add(oakTrunks, oakCrowns);
 
   // 7e. Gray Granite & Mossy Boulders across the green plain (480 rocks in 1 draw call)
+  const greenRockMat = makePBRMaterial(createAlpineGranitePBR(1123, 1, 1), {
+    normalScale: new THREE.Vector2(1.5, 1.5),
+    aoMapIntensity: 0.88,
+  });
   const greenRockMax = 480;
-  const greenRockMesh = new THREE.InstancedMesh(rockInstGeo, rockInstMat, greenRockMax);
+  const greenRockMesh = new THREE.InstancedMesh(rockInstGeo, greenRockMat, greenRockMax);
   greenRockMesh.receiveShadow = true;
   let grCount = 0;
   for (let i = 0; i < 3200 && grCount < greenRockMax; i++) {
@@ -3325,7 +3450,11 @@ export function createWesternTown() {
 
   // Procedural wildflowers & low meadow shrubs
   const flowerGeo = scrubGeo;
-  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+  const flowerMat = makePBRMaterial(leafPBR, {
+    color: 0xffffff,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.88,
+  });
   const pFlowerMax = 650;
   const pFlowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, pFlowerMax);
   pFlowerMesh.receiveShadow = true;
@@ -3349,7 +3478,7 @@ export function createWesternTown() {
   // Procedural close-up meadow oaks (extra thick on the eastern forest!)
   const pOakMax = 420;
   const pOakTrunks = new THREE.InstancedMesh(oakTrunkGeo, treeTrunkMat, pOakMax);
-  const pOakCrowns = new THREE.InstancedMesh(oakCrownGeo, pineLeafMat, pOakMax);
+  const pOakCrowns = new THREE.InstancedMesh(oakCrownGeo, oakLeafMat, pOakMax);
   pOakCrowns.castShadow = true;
   pOakCrowns.receiveShadow = true;
   pOakTrunks.receiveShadow = true;
@@ -3361,7 +3490,7 @@ export function createWesternTown() {
 
   // Procedural mossy stones & stream pebbles
   const pRockMax = 360;
-  const pRockMesh = new THREE.InstancedMesh(rockInstGeo, rockInstMat, pRockMax);
+  const pRockMesh = new THREE.InstancedMesh(rockInstGeo, greenRockMat, pRockMax);
   pRockMesh.receiveShadow = true;
   pRockMesh.frustumCulled = false;
   pRockMesh.count = 0;
@@ -3814,6 +3943,12 @@ export function createWesternTown() {
 
     // Step real-time Verlet cloth simulation across the whole world
     clothSim.update(dt, elapsed, playerPos);
+
+    // Gently scroll water ripple normal maps across river, lake & mountain streams
+    waterRippleNorm.offset.x = (elapsed * 0.018) % 1;
+    waterRippleNorm.offset.y = (elapsed * 0.009) % 1;
+    streamRippleNorm.offset.x = (elapsed * 0.042) % 1;
+    streamRippleNorm.offset.y = -(elapsed * 0.031) % 1;
 
     // Stream dense procedural grass, wildflowers, trees & stones around the player on the green plain
     updateProceduralGreenPlain(playerPos);

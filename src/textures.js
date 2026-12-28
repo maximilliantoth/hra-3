@@ -1545,3 +1545,531 @@ export function createSignTexture(title, subtitle = '', options = {}) {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+// =========================================================================
+// Detailed Green-Region, Forest, Alpine Granite & Water Ripple PBR Textures
+// =========================================================================
+
+// --- 1. Lush Meadow Grass PBR (512x512: turf soil, criss-crossing blades, clover & dew roughness) ---
+export function createMeadowGrassPBR(seed = 1101, repeatX = 1, repeatY = 1) {
+  const size = 512;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  // Neutral-bright turf base (vertex colors also modulate meadow vs dry transition)
+  cCtx.fillStyle = '#6f8e56';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#5c5c5c';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#b4b4b4';
+  aCtx.fillRect(0, 0, size, size);
+
+  // Soft mossy/soil patches for organic ground breakup
+  for (let i = 0; i < 220; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 14 + rand() * 44;
+    const isDark = rand() > 0.45;
+    const c = isDark ? 'rgba(66, 86, 46, 0.24)' : 'rgba(132, 162, 86, 0.22)';
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        cCtx.fillStyle = c;
+        cCtx.beginPath();
+        cCtx.arc(x + ox, y + oy, rad, 0, Math.PI * 2);
+        cCtx.fill();
+        hCtx.fillStyle = isDark ? 'rgba(40,40,40,0.18)' : 'rgba(128,128,128,0.18)';
+        hCtx.beginPath();
+        hCtx.arc(x + ox, y + oy, rad * 0.85, 0, Math.PI * 2);
+        hCtx.fill();
+        aCtx.fillStyle = isDark ? 'rgba(85,85,85,0.22)' : 'rgba(220,220,220,0.15)';
+        aCtx.beginPath();
+        aCtx.arc(x + ox, y + oy, rad * 0.7, 0, Math.PI * 2);
+        aCtx.fill();
+      }
+    }
+  }
+
+  // Dense overlapping grass blades with shadow root & sunlit tip
+  const bladeColors = ['#7c9e59', '#92b462', '#648544', '#a5be6a', '#56753b', '#87a85d'];
+  for (let i = 0; i < 4800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 7 + rand() * 17;
+    const ang = rand() * Math.PI * 2;
+    const dx = Math.cos(ang) * len;
+    const dy = Math.sin(ang) * len;
+    const col = bladeColors[Math.floor(rand() * bladeColors.length)];
+    const w = 0.9 + rand() * 1.4;
+    const hVal = Math.round(115 + rand() * 135);
+    const rVal = Math.round(175 + rand() * 68);
+
+    const drawBlade = (ox, oy) => {
+      cCtx.strokeStyle = col;
+      cCtx.lineWidth = w;
+      cCtx.beginPath();
+      cCtx.moveTo(x + ox, y + oy);
+      cCtx.lineTo(x + ox + dx, y + oy + dy);
+      cCtx.stroke();
+
+      hCtx.strokeStyle = `rgb(${hVal},${hVal},${hVal})`;
+      hCtx.lineWidth = w;
+      hCtx.beginPath();
+      hCtx.moveTo(x + ox, y + oy);
+      hCtx.lineTo(x + ox + dx, y + oy + dy);
+      hCtx.stroke();
+
+      rCtx.strokeStyle = `rgb(${rVal},${rVal},${rVal})`;
+      rCtx.lineWidth = w;
+      rCtx.beginPath();
+      rCtx.moveTo(x + ox, y + oy);
+      rCtx.lineTo(x + ox + dx, y + oy + dy);
+      rCtx.stroke();
+    };
+    drawBlade(0, 0);
+    if (x < 20) drawBlade(size, 0);
+    if (x > size - 20) drawBlade(-size, 0);
+    if (y < 20) drawBlade(0, size);
+    if (y > size - 20) drawBlade(0, -size);
+  }
+
+  // Tiny scattered clover dots & dry thatch specks
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 1.0 + rand() * 2.2;
+    cCtx.fillStyle = rand() > 0.25 ? 'rgba(90, 126, 56, 0.72)' : 'rgba(182, 174, 112, 0.55)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, rad, 0, Math.PI * 2);
+    cCtx.fill();
+  }
+
+  return makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength: 2.8, repeatX, repeatY });
+}
+
+// --- 2. Dense Forest Floor PBR (512x512: humus, fallen pine needles, twigs & damp moss) ---
+export function createForestFloorPBR(seed = 1111, repeatX = 1, repeatY = 1) {
+  const size = 512;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = '#474331';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#525252';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#c8c8c8';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#9a9a9a';
+  aCtx.fillRect(0, 0, size, size);
+
+  // Damp humus & velvet moss patches
+  for (let i = 0; i < 200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 16 + rand() * 48;
+    const moss = rand() > 0.42;
+    const col = moss ? 'rgba(62, 92, 46, 0.34)' : 'rgba(54, 40, 28, 0.32)';
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        cCtx.fillStyle = col;
+        cCtx.beginPath();
+        cCtx.arc(x + ox, y + oy, rad, 0, Math.PI * 2);
+        cCtx.fill();
+        rCtx.fillStyle = moss ? 'rgba(218,218,218,0.28)' : 'rgba(155,155,155,0.26)';
+        rCtx.beginPath();
+        rCtx.arc(x + ox, y + oy, rad * 0.85, 0, Math.PI * 2);
+        rCtx.fill();
+        aCtx.fillStyle = moss ? 'rgba(180,180,180,0.2)' : 'rgba(72,72,72,0.28)';
+        aCtx.beginPath();
+        aCtx.arc(x + ox, y + oy, rad * 0.75, 0, Math.PI * 2);
+        aCtx.fill();
+      }
+    }
+  }
+
+  // Thousands of fallen pine needles & rusty bark chips
+  const needleCols = ['#7e5838', '#966b43', '#61462e', '#a97b4c', '#535e36', '#6b7540'];
+  for (let i = 0; i < 5200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 5 + rand() * 14;
+    const ang = rand() * Math.PI * 2;
+    const dx = Math.cos(ang) * len;
+    const dy = Math.sin(ang) * len;
+    const hVal = Math.round(90 + rand() * 140);
+    cCtx.strokeStyle = needleCols[Math.floor(rand() * needleCols.length)];
+    cCtx.lineWidth = 0.8 + rand() * 1.1;
+    cCtx.beginPath();
+    cCtx.moveTo(x, y);
+    cCtx.lineTo(x + dx, y + dy);
+    cCtx.stroke();
+    hCtx.strokeStyle = `rgb(${hVal},${hVal},${hVal})`;
+    hCtx.lineWidth = 1.1;
+    hCtx.beginPath();
+    hCtx.moveTo(x, y);
+    hCtx.lineTo(x + dx, y + dy);
+    hCtx.stroke();
+  }
+
+  // Small dark twigs
+  for (let i = 0; i < 120; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 14 + rand() * 34;
+    const ang = rand() * Math.PI * 2;
+    cCtx.strokeStyle = 'rgba(46, 33, 22, 0.85)';
+    cCtx.lineWidth = 1.8 + rand() * 2.0;
+    cCtx.beginPath();
+    cCtx.moveTo(x, y);
+    cCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    cCtx.stroke();
+    hCtx.strokeStyle = 'rgb(210,210,210)';
+    hCtx.lineWidth = 2.4;
+    hCtx.beginPath();
+    hCtx.moveTo(x, y);
+    hCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    hCtx.stroke();
+  }
+
+  return makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength: 3.1, repeatX, repeatY });
+}
+
+// --- 3. Alpine Granite PBR (512x512: fractured slate rock, cracks, mica flecks & alpine lichen) ---
+export function createAlpineGranitePBR(seed = 1121, repeatX = 1, repeatY = 1) {
+  const size = 512;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = '#7e868c';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d8d8d8';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#d0d0d0';
+  aCtx.fillRect(0, 0, size, size);
+
+  // Faceted granite plates & sedimentary ledges
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 22 + rand() * 88;
+    const h = 14 + rand() * 54;
+    const shade = Math.round(92 + rand() * 84);
+    const blueBoost = Math.round(4 + rand() * 10);
+    const hVal = Math.round(65 + rand() * 165);
+    cCtx.save();
+    cCtx.translate(x, y);
+    cCtx.rotate((rand() - 0.5) * 0.65);
+    cCtx.fillStyle = `rgba(${shade},${shade + 4},${shade + blueBoost},0.38)`;
+    cCtx.fillRect(-w / 2, -h / 2, w, h);
+    cCtx.restore();
+
+    hCtx.save();
+    hCtx.translate(x, y);
+    hCtx.rotate((rand() - 0.5) * 0.65);
+    hCtx.fillStyle = `rgba(${hVal},${hVal},${hVal},0.36)`;
+    hCtx.fillRect(-w / 2, -h / 2, w, h);
+    hCtx.restore();
+  }
+
+  // Deep sharp rock fractures & vertical cleavage lines
+  for (let i = 0; i < 95; i++) {
+    let x = rand() * size;
+    let y = rand() * size;
+    const segs = 4 + Math.floor(rand() * 7);
+    const ang = rand() * Math.PI * 2;
+    cCtx.strokeStyle = 'rgba(42, 48, 54, 0.72)';
+    cCtx.lineWidth = 1.2 + rand() * 2.4;
+    hCtx.strokeStyle = 'rgba(18, 18, 18, 0.85)';
+    hCtx.lineWidth = 1.8 + rand() * 2.8;
+    aCtx.strokeStyle = 'rgba(45, 45, 45, 0.82)';
+    aCtx.lineWidth = 2.6 + rand() * 3.0;
+    cCtx.beginPath(); hCtx.beginPath(); aCtx.beginPath();
+    cCtx.moveTo(x, y); hCtx.moveTo(x, y); aCtx.moveTo(x, y);
+    for (let s = 0; s < segs; s++) {
+      x += Math.cos(ang + (rand() - 0.5) * 0.9) * (10 + rand() * 24);
+      y += Math.sin(ang + (rand() - 0.5) * 0.9) * (10 + rand() * 24);
+      cCtx.lineTo(x, y); hCtx.lineTo(x, y); aCtx.lineTo(x, y);
+    }
+    cCtx.stroke(); hCtx.stroke(); aCtx.stroke();
+  }
+
+  // Pale green-yellow alpine lichen patches & crystalline mica flecks
+  for (let i = 0; i < 110; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 4 + rand() * 14;
+    cCtx.fillStyle = rand() > 0.35 ? 'rgba(122, 138, 102, 0.24)' : 'rgba(156, 168, 178, 0.22)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, rad, 0, Math.PI * 2);
+    cCtx.fill();
+  }
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const isBright = rand() > 0.65;
+    cCtx.fillStyle = isBright ? 'rgba(220, 228, 236, 0.45)' : 'rgba(45, 50, 56, 0.45)';
+    cCtx.fillRect(x, y, 1.8, 1.8);
+    if (isBright) {
+      rCtx.fillStyle = 'rgba(110, 110, 110, 0.6)';
+      rCtx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  return makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength: 3.6, repeatX, repeatY });
+}
+
+// --- 4. Furrowed Tree Bark PBR (512x512: vertical bark plates, fissures & moss accents) ---
+export function createTreeBarkPBR(seed = 1131, repeatX = 1, repeatY = 2) {
+  const size = 512;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = '#4e392a';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#5a5a5a';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dfdfdf';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#909090';
+  aCtx.fillRect(0, 0, size, size);
+
+  // Vertical bark ridges & dark fissures
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 4 + rand() * 14;
+    const h = 38 + rand() * 120;
+    const ridge = rand() > 0.36;
+    if (ridge) {
+      const l = 74 + Math.round(rand() * 34);
+      cCtx.fillStyle = `rgba(${l + 14},${l - 4},${l - 18},0.55)`;
+      hCtx.fillStyle = `rgba(${150 + Math.round(rand() * 90)},${150 + Math.round(rand() * 90)},${150 + Math.round(rand() * 90)},0.65)`;
+      aCtx.fillStyle = 'rgba(225,225,225,0.45)';
+    } else {
+      cCtx.fillStyle = 'rgba(30, 20, 13, 0.72)';
+      hCtx.fillStyle = 'rgba(20, 20, 20, 0.85)';
+      aCtx.fillStyle = 'rgba(35, 35, 35, 0.82)';
+    }
+    for (const oy of [-size, 0, size]) {
+      cCtx.fillRect(x, y + oy, w, h);
+      hCtx.fillRect(x, y + oy, w, h);
+      aCtx.fillRect(x, y + oy, w, h);
+    }
+  }
+
+  // Subtle green moss clinging inside lower bark crevices
+  for (let i = 0; i < 75; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 6 + rand() * 18;
+    cCtx.fillStyle = 'rgba(72, 102, 52, 0.28)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, r, 0, Math.PI * 2);
+    cCtx.fill();
+  }
+
+  return makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength: 3.4, repeatX, repeatY });
+}
+
+// --- 5. Conifer Pine Needle Foliage PBR (512x512: radiating spruce needle sprays) ---
+export function createPineFoliagePBR(seed = 1141, repeatX = 2, repeatY = 2) {
+  const size = 512;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = '#385c34';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#404040';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d0d0d0';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#888888';
+  aCtx.fillRect(0, 0, size, size);
+
+  const cols = ['#568049', '#6c9658', '#426a3b', '#80aa68', '#33572f'];
+  for (let cluster = 0; cluster < 420; cluster++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const sprays = 8 + Math.floor(rand() * 6);
+    const col = cols[Math.floor(rand() * cols.length)];
+    const hVal = Math.round(115 + rand() * 130);
+    const rVal = Math.round(165 + rand() * 65);
+    const aVal = Math.round(135 + rand() * 110);
+    for (let s = 0; s < sprays; s++) {
+      const ang = (s / sprays) * Math.PI * 2 + (rand() - 0.5) * 0.4;
+      const len = 10 + rand() * 20;
+      cCtx.strokeStyle = col;
+      cCtx.lineWidth = 2.0 + rand() * 1.4;
+      cCtx.beginPath();
+      cCtx.moveTo(cx, cy);
+      cCtx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+      cCtx.stroke();
+
+      hCtx.strokeStyle = `rgb(${hVal},${hVal},${hVal})`;
+      hCtx.lineWidth = 2.2;
+      hCtx.beginPath();
+      hCtx.moveTo(cx, cy);
+      hCtx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+      hCtx.stroke();
+
+      rCtx.strokeStyle = `rgb(${rVal},${rVal},${rVal})`;
+      rCtx.lineWidth = 2.0;
+      rCtx.beginPath();
+      rCtx.moveTo(cx, cy);
+      rCtx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+      rCtx.stroke();
+
+      aCtx.strokeStyle = `rgb(${aVal},${aVal},${aVal})`;
+      aCtx.lineWidth = 2.4;
+      aCtx.beginPath();
+      aCtx.moveTo(cx, cy);
+      aCtx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+      aCtx.stroke();
+    }
+  }
+
+  return makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength: 3.0, repeatX, repeatY });
+}
+
+// --- 6. Broadleaf Canopy PBR (512x512: overlapping leaves, veins & sunlit depth) ---
+export function createLeafCanopyPBR(seed = 1151, repeatX = 2, repeatY = 2) {
+  const size = 512;
+  const colorCanvas = makeCanvas(size, size);
+  const heightCanvas = makeCanvas(size, size);
+  const roughCanvas = makeCanvas(size, size);
+  const aoCanvas = makeCanvas(size, size);
+  const cCtx = colorCanvas.getContext('2d');
+  const hCtx = heightCanvas.getContext('2d');
+  const rCtx = roughCanvas.getContext('2d');
+  const aCtx = aoCanvas.getContext('2d');
+  const rand = mulberry32(seed);
+
+  cCtx.fillStyle = '#52783e';
+  cCtx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#484848';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#c8c8c8';
+  rCtx.fillRect(0, 0, size, size);
+  aCtx.fillStyle = '#909090';
+  aCtx.fillRect(0, 0, size, size);
+
+  const leafCols = ['#8bb565', '#76a054', '#9ec470', '#638b46', '#adc979', '#567c3d'];
+  for (let i = 0; i < 1400; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rx = 6 + rand() * 11;
+    const ry = rx * (0.48 + rand() * 0.25);
+    const ang = rand() * Math.PI * 2;
+    const hVal = Math.round(95 + rand() * 155);
+    const rVal = Math.round(145 + rand() * 80);
+    const aVal = Math.round(125 + rand() * 125);
+
+    cCtx.save();
+    cCtx.translate(x, y);
+    cCtx.rotate(ang);
+    cCtx.fillStyle = leafCols[Math.floor(rand() * leafCols.length)];
+    cCtx.beginPath();
+    cCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    cCtx.fill();
+    cCtx.strokeStyle = 'rgba(42, 62, 28, 0.35)';
+    cCtx.lineWidth = 0.8;
+    cCtx.beginPath();
+    cCtx.moveTo(-rx * 0.75, 0);
+    cCtx.lineTo(rx * 0.75, 0);
+    cCtx.stroke();
+    cCtx.restore();
+
+    hCtx.save();
+    hCtx.translate(x, y);
+    hCtx.rotate(ang);
+    hCtx.fillStyle = `rgb(${hVal},${hVal},${hVal})`;
+    hCtx.beginPath();
+    hCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    hCtx.fill();
+    hCtx.restore();
+
+    rCtx.save();
+    rCtx.translate(x, y);
+    rCtx.rotate(ang);
+    rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+    rCtx.beginPath();
+    rCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    rCtx.fill();
+    rCtx.restore();
+
+    aCtx.save();
+    aCtx.translate(x, y);
+    aCtx.rotate(ang);
+    aCtx.fillStyle = `rgb(${aVal},${aVal},${aVal})`;
+    aCtx.beginPath();
+    aCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    aCtx.fill();
+    aCtx.restore();
+  }
+
+  return makePBRSet({ colorCanvas, heightCanvas, roughCanvas, aoCanvas, normalStrength: 2.8, repeatX, repeatY });
+}
+
+// --- 7. Animated Water Ripple Normal Map (512x512 seamless) ---
+export function createWaterRippleNormal(seed = 1161, repeatX = 24, repeatY = 24) {
+  const size = 512;
+  const hCanvas = makeCanvas(size, size);
+  const hCtx = hCanvas.getContext('2d');
+  const img = hCtx.createImageData(size, size);
+  const d = img.data;
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      const w1 = Math.sin(u * 4 + v * 2 + seed) * 0.35;
+      const w2 = Math.cos(u * 3 - v * 5 + 1.2) * 0.25;
+      const w3 = Math.sin(u * 9 + v * 7 - 0.7) * 0.18;
+      const w4 = Math.cos(u * 13 - v * 11 + 2.1) * 0.12;
+      const w5 = Math.sin(u * 17 + v * 15) * 0.1;
+      const h = Math.round(THREE.MathUtils.clamp(0.5 + (w1 + w2 + w3 + w4 + w5) * 0.36, 0, 1) * 255);
+      const idx = (y * size + x) * 4;
+      d[idx] = h; d[idx + 1] = h; d[idx + 2] = h; d[idx + 3] = 255;
+    }
+  }
+  hCtx.putImageData(img, 0, 0);
+  const normalCanvas = heightCanvasToNormalCanvas(hCanvas, 2.2, true);
+  return finalizeTexture(normalCanvas, { isColor: false, repeatX, repeatY });
+}
