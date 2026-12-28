@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=17';
-import { createWesternTown } from './town.js?v=17';
-import { setTextureAnisotropy } from './textures.js?v=17';
+import { createOldShatterhandCharacter } from './character.js?v=18';
+import { createWesternTown } from './town.js?v=18';
+import { setTextureAnisotropy } from './textures.js?v=18';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');

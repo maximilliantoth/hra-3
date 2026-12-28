@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createCanvasFabricPBR, createLeatherPBR, createMetalPBR } from './textures.js?v=17';
+import { createCanvasFabricPBR, createLeatherPBR, createMetalPBR } from './textures.js?v=18';
 
 function makePBRMaterial(pbr, extra = {}) {
   return new THREE.MeshStandardMaterial({
@@ -32,70 +32,85 @@ function alignAttachmentToRootSpace(attachment, bone, offsetInMeters) {
   attachment.position.copy(localOffset);
 }
 
-// Build a flowing dark forest-green hooded cloak / ranger cape with brown leather mantle
+// Build a FULL-BODY dark forest-green & brown hooded cloak wrapping 360° around the character
 function createCloakCape(greenClothMat, brownLeatherMat, brassMat) {
   const capeGroup = new THREE.Group();
-  capeGroup.name = 'RangerCloak';
+  capeGroup.name = 'FullBodyRangerCloak';
 
-  // Upper weathered brown leather shoulder mantle wrapping over shoulders & chest clasp
-  const mantleGeo = new THREE.CylinderGeometry(0.16, 0.34, 0.28, 28, 4, true, 0, Math.PI * 2);
+  // Deep weathered brown leather shoulder mantle covering shoulders, chest, back & upper arms
+  const mantleGeo = new THREE.CylinderGeometry(0.165, 0.39, 0.38, 32, 6, true, 0, Math.PI * 2);
   const mp = mantleGeo.attributes.position;
   for (let i = 0; i < mp.count; i++) {
     let x = mp.getX(i);
     let y = mp.getY(i);
     let z = mp.getZ(i);
     const angle = Math.atan2(x, z);
-    // Subtle draping wave & slightly wider across shoulders (X) than chest (Z)
-    x *= 1.18;
-    z *= 0.84;
-    const wave = Math.sin(angle * 7) * 0.014;
-    const bottomDrop = y < 0 ? Math.cos(angle) * 0.025 : 0;
+    // Wider over shoulders/upper arms so nothing robotic peeks out
+    x *= 1.24;
+    z *= 0.92;
+    const wave = Math.sin(angle * 8) * 0.016;
+    const bottomDrop = y < 0 ? Math.abs(Math.sin(angle)) * 0.045 + Math.cos(angle) * 0.025 : 0;
     mp.setXYZ(i, x + Math.sin(angle) * wave, y - bottomDrop, z + Math.cos(angle) * wave);
   }
   mantleGeo.computeVertexNormals();
   const mantle = new THREE.Mesh(mantleGeo, brownLeatherMat);
-  mantle.position.set(0, -0.02, -0.01);
+  mantle.position.set(0, -0.05, 0);
   mantle.castShadow = true;
   mantle.receiveShadow = true;
   capeGroup.add(mantle);
 
-  // Antique brass front cloak clasp strap
-  const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.028, 0.022), brassMat);
-  clasp.position.set(0, 0.04, 0.165);
+  // Heavy brown leather chest strap & antique brass brooch clasp
+  const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.036, 0.028), brassMat);
+  clasp.position.set(0, 0.05, 0.21);
   capeGroup.add(clasp);
 
-  // Flowing dark forest-green cloak hanging down back (-Z) with sculpted folds
+  // Wide brown leather belt cinching the full-body cloak at the waist
+  const waistBelt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.285, 0.305, 0.075, 28, 1, false),
+    brownLeatherMat
+  );
+  waistBelt.scale.set(1.06, 1.0, 0.88);
+  waistBelt.position.set(0, -0.34, 0.0);
+  waistBelt.castShadow = true;
+  capeGroup.add(waistBelt);
+
+  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.068, 0.024), brassMat);
+  beltBuckle.position.set(0, -0.34, 0.268);
+  capeGroup.add(beltBuckle);
+
+  // Full 360° dark forest-green cloak/robe covering torso, arms & legs down near ankles
   const cloakPivot = new THREE.Group();
-  cloakPivot.position.set(0, 0.06, -0.04);
+  cloakPivot.position.set(0, 0.04, 0);
   capeGroup.add(cloakPivot);
 
-  const cloakLen = 1.1;
-  // Open arc centered on -Z (back): theta from ~0.48*PI to ~1.52*PI
+  const cloakLen = 1.24;
   const cloakGeo = new THREE.CylinderGeometry(
-    0.22,
-    0.5,
+    0.26,
+    0.47,
     cloakLen,
-    36,
-    12,
+    40,
+    14,
     true,
-    Math.PI * 0.42,
-    Math.PI * 1.16
+    0,
+    Math.PI * 2
   );
   const cp = cloakGeo.attributes.position;
   for (let i = 0; i < cp.count; i++) {
     let x = cp.getX(i);
     let y = cp.getY(i);
     let z = cp.getZ(i);
-    const t = THREE.MathUtils.clamp((cloakLen * 0.5 - y) / cloakLen, 0, 1); // 0 top -> 1 bottom
+    const t = THREE.MathUtils.clamp((cloakLen * 0.5 - y) / cloakLen, 0, 1);
     const angle = Math.atan2(x, z);
-    // Natural vertical cloth pleats deepening toward bottom hem
-    const fold = Math.sin(angle * 9.0) * 0.032 * (0.25 + t * 0.95);
-    // Slight natural backward billow away from legs
-    const backFlare = -0.05 - Math.pow(t, 1.35) * 0.18;
-    // Slight ragged/rounded hem curvature
-    const hemWave = t > 0.85 ? Math.sin(angle * 5.0) * 0.028 * ((t - 0.85) / 0.15) : 0;
+    // Subtle waist cinch around t ~ 0.3
+    const cinch = 1.0 - Math.exp(-Math.pow((t - 0.3) / 0.14, 2)) * 0.12;
+    // Deep vertical cloth folds all around
+    const fold = Math.sin(angle * 10.0) * 0.028 * (0.2 + t * 0.9);
+    // Gentle rearward drape toward bottom hem
+    const backFlare = -Math.pow(t, 1.4) * 0.09;
+    const hemWave = t > 0.85 ? Math.sin(angle * 6.0) * 0.022 * ((t - 0.85) / 0.15) : 0;
 
-    x *= 1.12;
+    x *= 1.14 * cinch;
+    z *= 0.92 * cinch;
     x += Math.sin(angle) * fold;
     z += Math.cos(angle) * fold + backFlare;
     y += hemWave;
@@ -108,101 +123,169 @@ function createCloakCape(greenClothMat, brownLeatherMat, brassMat) {
   cloak.receiveShadow = true;
   cloakPivot.add(cloak);
 
-  // Thin brown leather trim running along the bottom hem of the cloak
-  const trimGeo = new THREE.CylinderGeometry(
-    0.495,
-    0.505,
-    0.045,
-    32,
-    1,
-    true,
-    Math.PI * 0.42,
-    Math.PI * 1.16
-  );
+  // Full 360° brown leather hem trim along the bottom of the cloak
+  const trimGeo = new THREE.CylinderGeometry(0.465, 0.478, 0.055, 40, 1, true, 0, Math.PI * 2);
   const tp = trimGeo.attributes.position;
   for (let i = 0; i < tp.count; i++) {
     let x = tp.getX(i);
     const y = tp.getY(i);
     let z = tp.getZ(i);
     const angle = Math.atan2(x, z);
-    const fold = Math.sin(angle * 9.0) * 0.038;
-    x *= 1.12;
-    x += Math.sin(angle) * fold;
-    z += Math.cos(angle) * fold - 0.23;
+    const fold = Math.sin(angle * 10.0) * 0.03;
+    x = x * 1.14 + Math.sin(angle) * fold;
+    z = z * 0.92 + Math.cos(angle) * fold - 0.09;
     tp.setXYZ(i, x, y, z);
   }
   trimGeo.computeVertexNormals();
   const hemTrim = new THREE.Mesh(trimGeo, brownLeatherMat);
-  hemTrim.position.set(0, -cloakLen + 0.02, 0);
+  hemTrim.position.set(0, -cloakLen + 0.025, 0);
   cloakPivot.add(hemTrim);
 
   return { capeGroup, cloakPivot };
 }
 
-// Build a sculpted dark forest-green pointed ranger hood with brown leather front trim
+// Build a sculpted dark forest-green hood + brown lower mask covering the entire robotic head
 function createRangerHood(greenClothMat, brownLeatherMat) {
   const hoodGroup = new THREE.Group();
   hoodGroup.name = 'RangerHood';
 
-  // Slightly oversized sculpted hood dome open at the front (+Z) so face is visible inside
-  const hoodGeo = new THREE.SphereGeometry(
-    0.165,
-    26,
-    20,
-    Math.PI * 0.34,
-    Math.PI * 1.32,
-    0,
-    Math.PI * 0.88
-  );
+  // Full enclosing hood dome (completely hides helmet from back, sides & top)
+  const hoodGeo = new THREE.SphereGeometry(0.185, 28, 22);
   const hp = hoodGeo.attributes.position;
   for (let i = 0; i < hp.count; i++) {
     let x = hp.getX(i);
     let y = hp.getY(i);
     let z = hp.getZ(i);
 
-    x *= 0.96;
-    y *= 1.12;
-    z *= 1.08;
+    x *= 0.98;
+    y *= 1.14;
+    z *= 1.1;
 
-    // Pull the back upper crest into a classic pointed ranger/assassin hood tip
-    if (z < -0.02 && y > 0.01) {
-      const pull = THREE.MathUtils.clamp((-z - 0.02) / 0.14, 0, 1);
-      const lift = THREE.MathUtils.clamp((y - 0.01) / 0.16, 0, 1);
-      z -= pull * lift * 0.115;
+    // Pull upper back into classic pointed hood drape
+    if (z < -0.02 && y > 0.0) {
+      const pull = THREE.MathUtils.clamp((-z - 0.02) / 0.16, 0, 1);
+      const lift = THREE.MathUtils.clamp(y / 0.18, 0, 1);
+      z -= pull * lift * 0.125;
       y -= pull * 0.035;
-      x *= 1.0 - pull * lift * 0.38;
-    }
-
-    // Slight forward brow overhang framing the face
-    if (z > 0.04 && y > 0.05) {
-      z += 0.032;
+      x *= 1.0 - pull * lift * 0.35;
     }
 
     hp.setXYZ(i, x, y, z);
   }
   hoodGeo.computeVertexNormals();
-  // Rotate so the open face gap aligns to +Z (front)
   const hoodMesh = new THREE.Mesh(hoodGeo, greenClothMat);
-  hoodMesh.rotation.y = Math.PI * 0.5;
   hoodMesh.castShadow = true;
   hoodMesh.receiveShadow = true;
   hoodGroup.add(hoodMesh);
 
-  // Dark brown leather hood-edge trim framing the face opening
+  // Dark brown leather face mask / bandana wrap covering the lower front of the hood
+  const maskGeo = new THREE.CylinderGeometry(0.145, 0.17, 0.155, 24, 2, false);
+  maskGeo.scale(1.04, 1.0, 1.08);
+  const mask = new THREE.Mesh(maskGeo, brownLeatherMat);
+  mask.position.set(0, -0.085, 0.035);
+  mask.castShadow = true;
+  hoodGroup.add(mask);
+
+  // Thick brown leather rim framing the shadowed front edge of the hood
   const rimCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.115, -0.095, 0.088),
-    new THREE.Vector3(-0.125, 0.02, 0.118),
-    new THREE.Vector3(-0.08, 0.145, 0.132),
-    new THREE.Vector3(0, 0.175, 0.148),
-    new THREE.Vector3(0.08, 0.145, 0.132),
-    new THREE.Vector3(0.125, 0.02, 0.118),
-    new THREE.Vector3(0.115, -0.095, 0.088),
+    new THREE.Vector3(-0.135, -0.08, 0.125),
+    new THREE.Vector3(-0.145, 0.03, 0.148),
+    new THREE.Vector3(-0.09, 0.155, 0.158),
+    new THREE.Vector3(0, 0.182, 0.168),
+    new THREE.Vector3(0.09, 0.155, 0.158),
+    new THREE.Vector3(0.145, 0.03, 0.148),
+    new THREE.Vector3(0.135, -0.08, 0.125),
   ]);
-  const rim = new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 24, 0.014, 8, false), brownLeatherMat);
+  const rim = new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 24, 0.015, 8, false), brownLeatherMat);
   rim.castShadow = true;
   hoodGroup.add(rim);
 
   return hoodGroup;
+}
+
+// Sculpted wide-brimmed BROWN cowboy / frontier hat sitting right on top of the hood
+function createBrownHat(hatMat, bandMat, brassMat) {
+  const hatGroup = new THREE.Group();
+  hatGroup.name = 'BrownCowboyHat';
+
+  const brimGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.11, 0.004),
+      new THREE.Vector2(0.16, 0.006),
+      new THREE.Vector2(0.24, 0.0),
+      new THREE.Vector2(0.295, 0.008),
+      new THREE.Vector2(0.305, 0.014),
+      new THREE.Vector2(0.29, 0.019),
+      new THREE.Vector2(0.12, 0.016),
+    ],
+    36
+  );
+  const bp = brimGeo.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i);
+    const y = bp.getY(i);
+    const z = bp.getZ(i);
+    const r = Math.hypot(x, z);
+    const edge = THREE.MathUtils.clamp((r - 0.12) / 0.18, 0, 1);
+    const angle = Math.atan2(x, z);
+    const sideCurl = Math.pow(Math.abs(Math.sin(angle)), 1.7) * 0.068 * Math.pow(edge, 1.45);
+    const frontDip = Math.pow(Math.abs(Math.cos(angle)), 2.2) * 0.024 * Math.pow(edge, 1.6);
+    bp.setXYZ(i, x * 0.96, y + sideCurl - frontDip, z * 1.12);
+  }
+  brimGeo.computeVertexNormals();
+  const brim = new THREE.Mesh(brimGeo, hatMat);
+  brim.castShadow = true;
+  brim.receiveShadow = true;
+  hatGroup.add(brim);
+
+  // Pinched cattleman crown
+  const crownGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.132, 0.004),
+      new THREE.Vector2(0.13, 0.045),
+      new THREE.Vector2(0.122, 0.105),
+      new THREE.Vector2(0.11, 0.148),
+      new THREE.Vector2(0.088, 0.172),
+      new THREE.Vector2(0.025, 0.176),
+      new THREE.Vector2(0.0, 0.168),
+    ],
+    32
+  );
+  const cp = crownGeo.attributes.position;
+  for (let i = 0; i < cp.count; i++) {
+    let x = cp.getX(i) * 0.94;
+    let y = cp.getY(i);
+    let z = cp.getZ(i) * 1.12;
+    if (y > 0.125) {
+      const crease = Math.exp(-(x * x) / 0.0022) * ((y - 0.125) / 0.05) * 0.036;
+      y -= crease;
+    }
+    if (z > 0.02 && y > 0.06 && y < 0.155) {
+      const pinch = Math.exp(-Math.pow((z - 0.08) / 0.05, 2)) * Math.exp(-Math.pow((y - 0.11) / 0.045, 2));
+      x *= 1.0 - pinch * 0.25;
+    }
+    cp.setXYZ(i, x, y, z);
+  }
+  crownGeo.computeVertexNormals();
+  const crown = new THREE.Mesh(crownGeo, hatMat);
+  crown.castShadow = true;
+  crown.receiveShadow = true;
+  hatGroup.add(crown);
+
+  // Darker brown leather hatband + brass side concho
+  const bandGeo = new THREE.CylinderGeometry(0.133, 0.135, 0.032, 32, 1, true);
+  bandGeo.scale(0.94, 1.0, 1.12);
+  const band = new THREE.Mesh(bandGeo, bandMat);
+  band.position.y = 0.026;
+  hatGroup.add(band);
+
+  const concho = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.006, 14), brassMat);
+  concho.position.set(0.121, 0.028, 0.032);
+  concho.rotation.z = Math.PI / 2;
+  concho.rotation.y = -0.25;
+  hatGroup.add(concho);
+
+  return hatGroup;
 }
 
 export function createOldShatterhandCharacter() {
@@ -218,6 +301,14 @@ export function createOldShatterhandCharacter() {
     normalScale: new THREE.Vector2(0.9, 0.9),
     side: THREE.DoubleSide,
     metalness: 0.06,
+  });
+  const brownHatMat = makePBRMaterial(createLeatherPBR('#613b20', 613), {
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    metalness: 0.03,
+  });
+  const darkBandMat = makePBRMaterial(createLeatherPBR('#2b190d', 614), {
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    metalness: 0.05,
   });
   const brassMat = makePBRMaterial(createMetalPBR('#b88b3f', 915, 0.25, 0.45), {
     metalness: 0.9,
@@ -323,13 +414,18 @@ export function createOldShatterhandCharacter() {
       cloakPivot = builtCape.cloakPivot;
     }
 
-    // Attach pointed hooded cowl to Head bone (aligned so face opening points to front +Z!)
+    // Attach enclosing hood + lower face mask + brown cowboy hat to Head bone
     const headRaw = findBone(model, ['headtop_end', 'head']);
     if (headRaw) {
       const headBone = headRaw.name.toLowerCase().includes('end') && headRaw.parent ? headRaw.parent : headRaw;
       const hood = createRangerHood(greenCloakMat, brownLeatherMat);
       alignAttachmentToRootSpace(hood, headBone, new THREE.Vector3(0, 0.1, -0.01));
       headBone.add(hood);
+
+      const brownHat = createBrownHat(brownHatMat, darkBandMat, brassMat);
+      alignAttachmentToRootSpace(brownHat, headBone, new THREE.Vector3(0, 0.24, 0.0));
+      brownHat.rotation.x -= 0.06;
+      headBone.add(brownHat);
     }
 
     mixer = new THREE.AnimationMixer(model);
