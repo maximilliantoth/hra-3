@@ -781,11 +781,13 @@ export function createHorse(preset, x, z, rotY = 0) {
   const bl = createSkinnedLeg({ x: 0.22, yLocal: -0.06, z: -0.58, upperLen: 0.58, lowerLen: 0.52, hoofH: 0.08, isBack: true });
   const br = createSkinnedLeg({ x: -0.22, yLocal: -0.06, z: -0.58, upperLen: 0.58, lowerLen: 0.52, hoofH: 0.08, isBack: true });
 
-  // --- Animation & Sleep State ---
+  // --- Animation, Locomotion Physics & Micro-Reaction State ---
   let idleTime = Math.random() * 20;
   let gaitPhase = Math.random() * Math.PI * 2;
   let hasLeftCorral = false;
   let facing = rotY;
+  let prevFacing = rotY;
+  let prevSpeedRatio = 0;
   let idleMode = 'stand';
   let idleModeTimer = 2.0 + Math.random() * 4.0;
   const idlePhaseOffset = Math.random() * Math.PI * 2;
@@ -799,16 +801,87 @@ export function createHorse(preset, x, z, rotY = 0) {
   const SEAT_BOUNCE_DURATION = 0.34;
   const restSide = Math.random() < 0.5 ? 1 : -1;
 
+  // Weight transfer & landing absorption state
+  let wasGrounded = true;
+  let lastAirVelY = 0;
+  let landingTimer = 0;
+  let landingStrength = 0;
+  let smoothedSlope = 0;
+
+  // Spring-damped mane & tail state
+  let maneAngleX = 0, maneVelX = 0, maneAngleZ = 0, maneVelZ = 0;
+  let tailAngleX = 0, tailVelX = 0, tailAngleZ = 0, tailVelZ = 0;
+
+  // Ear-flick & panniculus skin-twitch micro-reaction timers
+  let earLeftTimer = 0, earLeftNext = 1.8 + Math.random() * 3.5;
+  let earRightTimer = 0, earRightNext = 2.4 + Math.random() * 4.0;
+  let twitchTimer = 0, twitchNext = 3.5 + Math.random() * 5.5;
+  const twitchSide = { v: 1 };
+
+  // Smooth per-gait leg helper (swing & stance with foot-lock planting)
+  function sampleGaitLeg(phase, swingAmp, kneeLiftAmp, isFront, stanceLock) {
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    const isStance = c <= 0;
+    // Foot-lock: slightly flatten swing velocity during planted ground contact
+    const upperX = isStance ? -s * swingAmp * stanceLock : -s * swingAmp;
+    const lift = Math.max(0, c);
+    const lowerX = isStance
+      ? Math.max(0, -s) * 0.045 // nearly straight weight-bearing stance
+      : isFront
+        ? lift * kneeLiftAmp
+        : lift * (kneeLiftAmp * 0.88);
+    const contactSink = isStance ? Math.abs(c) * 0.018 : 0;
+    return { upperX, lowerX, contactSink };
+  }
+
+  function blendLegs(a, b, w) {
+    return {
+      upperX: THREE.MathUtils.lerp(a.upperX, b.upperX, w),
+      lowerX: THREE.MathUtils.lerp(a.lowerX, b.lowerX, w),
+      contactSink: THREE.MathUtils.lerp(a.contactSink, b.contactSink, w),
+    };
+  }
+
   function applyLegPose(leg, upperX, lowerX, blendRate) {
     leg.upperPivot.rotation.x = THREE.MathUtils.lerp(leg.upperPivot.rotation.x, upperX, blendRate);
     leg.lowerPivot.rotation.x = THREE.MathUtils.lerp(leg.lowerPivot.rotation.x, lowerX, blendRate);
   }
 
-  function updateAnimation(dt, speedRatio, isGrounded, velY, elapsed) {
+  function updateAnimation(dt, speedRatio, isGrounded, velY, elapsed, terrainSlope = 0) {
     idleTime += dt;
     const lerp = THREE.MathUtils.lerp;
     const clamp = THREE.MathUtils.clamp;
     const blend = Math.min(1, dt * 11);
+
+    // Derive turning yaw-rate & longitudinal acceleration for spring physics
+    let yawDiff = facing - prevFacing;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    const yawRate = dt > 0.0001 ? clamp(yawDiff / dt, -5, 5) : 0;
+    const accel = dt > 0.0001 ? clamp((speedRatio - prevSpeedRatio) / dt, -4, 4) : 0;
+    prevFacing = facing;
+    prevSpeedRatio = speedRatio;
+
+    // Smooth slope tracking (positive = uphill, negative = downhill)
+    smoothedSlope = lerp(smoothedSlope, clamp(terrainSlope, -0.45, 0.45), Math.min(1, dt * 6));
+
+    // Landing absorption detection (weight transfer on touchdown)
+    if (!wasGrounded && isGrounded) {
+      landingTimer = 0.34;
+      landingStrength = clamp(Math.abs(lastAirVelY) / 9.5, 0.25, 1.0);
+      maneVelX -= 2.8 * landingStrength;
+      tailVelX += 3.2 * landingStrength;
+    }
+    if (!isGrounded) {
+      lastAirVelY = velY;
+    }
+    wasGrounded = isGrounded;
+    if (landingTimer > 0) landingTimer = Math.max(0, landingTimer - dt);
+    const landDip =
+      landingTimer > 0
+        ? Math.sin((landingTimer / 0.34) * Math.PI) * 0.14 * landingStrength
+        : 0;
 
     if (sleepState === 'waking') {
       wakeTimer += dt;
@@ -837,17 +910,67 @@ export function createHorse(preset, x, z, rotY = 0) {
           Math.exp(-(1 - seatBounceTimer / SEAT_BOUNCE_DURATION) * 2.2)
         : 0;
 
-    // Ear twitch
-    const earTwitch = Math.sin(idleTime * 2.3 + idlePhaseOffset) > 0.94 ? 0.16 : 0;
-    ears[0].rotation.x = lerp(ears[0].rotation.x, 0.24 + earTwitch - speedRatio * 0.16, blend);
-    ears[1].rotation.x = lerp(ears[1].rotation.x, 0.24 - speedRatio * 0.16, blend);
+    // --- Independent Ear-Flick Micro-Reactions ---
+    earLeftNext -= dt;
+    if (earLeftNext <= 0) {
+      earLeftTimer = 0.18;
+      earLeftNext = 2.0 + Math.random() * 4.5;
+    }
+    earRightNext -= dt;
+    if (earRightNext <= 0) {
+      earRightTimer = 0.18;
+      earRightNext = 2.2 + Math.random() * 5.0;
+    }
+    if (earLeftTimer > 0) earLeftTimer = Math.max(0, earLeftTimer - dt);
+    if (earRightTimer > 0) earRightTimer = Math.max(0, earRightTimer - dt);
+    const earLFlick = earLeftTimer > 0 ? Math.sin((earLeftTimer / 0.18) * Math.PI) * 0.42 : 0;
+    const earRFlick = earRightTimer > 0 ? Math.sin((earRightTimer / 0.18) * Math.PI) * 0.42 : 0;
+    const earPin = joltAmt * 0.35 + (speedRatio > 0.78 ? 0.18 : 0);
+    ears[0].rotation.x = lerp(ears[0].rotation.x, 0.24 - earPin + earLFlick * 0.5, blend);
+    ears[0].rotation.z = lerp(ears[0].rotation.z, -0.18 - earLFlick, blend);
+    ears[1].rotation.x = lerp(ears[1].rotation.x, 0.24 - earPin + earRFlick * 0.5, blend);
+    ears[1].rotation.z = lerp(ears[1].rotation.z, 0.18 + earRFlick, blend);
 
-    // Mane & tail sway
-    const breeze = Math.sin(idleTime * (2.1 + speedRatio * 4.5) + idlePhaseOffset);
-    const activeFactor = 1.0 - sleepBlend * 0.85;
-    maneGroup.rotation.z = breeze * (0.04 + speedRatio * 0.08) * activeFactor;
-    tailPivot.rotation.z = Math.sin(idleTime * 1.6 + idlePhaseOffset) * (0.14 + speedRatio * 0.12) * activeFactor;
-    tailPivot.rotation.x = lerp(tailPivot.rotation.x, speedRatio * 0.72 * activeFactor - sleepBlend * 0.15, blend);
+    // --- Panniculus Skin-Twitch Micro-Reaction ---
+    twitchNext -= dt;
+    if (twitchNext <= 0 && sleepBlend < 0.8 && speedRatio < 0.25) {
+      twitchTimer = 0.26;
+      twitchSide.v = Math.random() < 0.5 ? 1 : -1;
+      twitchNext = 4.0 + Math.random() * 7.0;
+    }
+    if (twitchTimer > 0) twitchTimer = Math.max(0, twitchTimer - dt);
+    const skinTwitch =
+      twitchTimer > 0 ? Math.sin((twitchTimer / 0.26) * Math.PI * 6) * 0.014 : 0;
+
+    // --- Spring-Damped Mane & Tail Physics ---
+    const activeFactor = 1.0 - sleepBlend * 0.82;
+    const windGust = Math.sin(idleTime * 1.9 + idlePhaseOffset) * (0.04 + speedRatio * 0.09);
+    const targetManeX = (-speedRatio * 0.26 - accel * 0.09 + smoothedSlope * 0.12) * activeFactor;
+    const targetManeZ = (windGust - yawRate * 0.12) * activeFactor;
+    const targetTailX = (speedRatio * 0.78 + accel * 0.14 - sleepBlend * 0.16) * activeFactor;
+    const targetTailZ = (Math.sin(idleTime * 1.45 + idlePhaseOffset) * 0.14 - yawRate * 0.18) * activeFactor;
+
+    const maneK = 52;
+    const maneD = 7.4;
+    maneVelX += (targetManeX - maneAngleX) * maneK * dt;
+    maneVelX *= Math.exp(-maneD * dt);
+    maneAngleX += maneVelX * dt;
+    maneVelZ += (targetManeZ - maneAngleZ) * maneK * dt;
+    maneVelZ *= Math.exp(-maneD * dt);
+    maneAngleZ += maneVelZ * dt;
+    maneGroup.rotation.x = clamp(maneAngleX, -0.55, 0.45);
+    maneGroup.rotation.z = clamp(maneAngleZ, -0.42, 0.42);
+
+    const tailK = 36;
+    const tailD = 5.6;
+    tailVelX += (targetTailX - tailAngleX) * tailK * dt;
+    tailVelX *= Math.exp(-tailD * dt);
+    tailAngleX += tailVelX * dt;
+    tailVelZ += (targetTailZ - tailAngleZ) * tailK * dt;
+    tailVelZ *= Math.exp(-tailD * dt);
+    tailAngleZ += tailVelZ * dt;
+    tailPivot.rotation.x = clamp(tailAngleX, -0.35, 1.05);
+    tailPivot.rotation.z = clamp(tailAngleZ, -0.55, 0.55);
 
     if (sleepBlend > 0.01) {
       // --- Lying Down / Sleeping Pose ---
@@ -875,38 +998,43 @@ export function createHorse(preset, x, z, rotY = 0) {
     }
 
     const awakeBreath = Math.sin(idleTime * 1.9 + idlePhaseOffset);
-    bodyBone.scale.set(1.0 + awakeBreath * 0.008, 1.0 + awakeBreath * 0.008, 1.0);
+    bodyBone.scale.set(
+      1.0 + awakeBreath * 0.008 + skinTwitch * twitchSide.v,
+      1.0 + awakeBreath * 0.008,
+      1.0
+    );
     shadow.scale.set(0.86, 1.58, 1);
     shadow.material.opacity = 0.34;
 
     if (!isGrounded) {
+      // Airborne jump with weight transfer (hind push -> front tuck -> landing prep)
       const ascend = clamp(velY / 8.0, -1, 1);
       bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + 0.04, blend);
-      bodyBone.rotation.x = lerp(bodyBone.rotation.x, -ascend * 0.22, blend);
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, -ascend * 0.26, blend);
       bodyBone.rotation.z = lerp(bodyBone.rotation.z, 0, blend);
-      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.2, blend);
+      neckBone.rotation.x = lerp(neckBone.rotation.x, ascend > 0 ? 0.28 : 0.08, blend);
       neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
-      headBone.rotation.x = lerp(headBone.rotation.x, -0.06, blend);
+      headBone.rotation.x = lerp(headBone.rotation.x, ascend > 0 ? -0.14 : 0.08, blend);
 
-      applyLegPose(fl, -0.68, 1.25, blend);
-      applyLegPose(fr, -0.62, 1.18, blend);
-      applyLegPose(bl, ascend > 0 ? 0.58 : -0.32, ascend > 0 ? 0.38 : 0.72, blend);
-      applyLegPose(br, ascend > 0 ? 0.52 : -0.28, ascend > 0 ? 0.34 : 0.68, blend);
+      applyLegPose(fl, ascend > 0 ? -0.78 : -0.34, ascend > 0 ? 1.38 : 0.42, blend);
+      applyLegPose(fr, ascend > 0 ? -0.72 : -0.28, ascend > 0 ? 1.32 : 0.36, blend);
+      applyLegPose(bl, ascend > 0 ? 0.62 : -0.38, ascend > 0 ? 0.34 : 0.78, blend);
+      applyLegPose(br, ascend > 0 ? 0.56 : -0.32, ascend > 0 ? 0.30 : 0.72, blend);
       return;
     }
 
     if (speedRatio < 0.05) {
-      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y - bounceAmt * 0.09, Math.min(1, dt * 14));
-      bodyBone.rotation.x = lerp(bodyBone.rotation.x, 0, blend);
-      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(idleTime * 0.7 + idlePhaseOffset) * 0.012, blend);
+      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y - bounceAmt * 0.09 - landDip, Math.min(1, dt * 14));
+      bodyBone.rotation.x = lerp(bodyBone.rotation.x, -smoothedSlope * 0.65 + landDip * 0.9, blend);
+      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(idleTime * 0.7 + idlePhaseOffset) * 0.012 + skinTwitch, blend);
 
       if (idleMode === 'graze') {
         const chew = Math.sin(idleTime * 5.0 + idlePhaseOffset) * 0.04;
         neckBone.rotation.x = lerp(neckBone.rotation.x, 0.64 + chew, Math.min(1, dt * 3));
         headBone.rotation.x = lerp(headBone.rotation.x, 0.22, Math.min(1, dt * 3));
       } else {
-        neckBone.rotation.x = lerp(neckBone.rotation.x, 0.04, Math.min(1, dt * 4));
-        headBone.rotation.x = lerp(headBone.rotation.x, 0.02, Math.min(1, dt * 4));
+        neckBone.rotation.x = lerp(neckBone.rotation.x, 0.04 + landDip * 1.4, Math.min(1, dt * 5));
+        headBone.rotation.x = lerp(headBone.rotation.x, 0.02 - landDip * 0.6, Math.min(1, dt * 5));
       }
       neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
 
@@ -922,88 +1050,156 @@ export function createHorse(preset, x, z, rotY = 0) {
       return;
     }
 
-    // --- Real Horse Gaits ---
-    function sampleLegGait(phase, swingAmp, kneeLiftAmp, isFront) {
-      const s = Math.sin(phase);
-      const c = Math.cos(phase);
-      const upperX = -s * swingAmp;
-      const lift = Math.max(0, c);
-      const lowerX = isFront
-        ? lift * kneeLiftAmp + Math.max(0, -s) * 0.08
-        : lift * (kneeLiftAmp * 0.85) + Math.max(0, s) * 0.06;
-      return { upperX, lowerX };
-    }
+    // --- Continuous 4-Gait Locomotion Blending (Walk -> Trot -> Canter -> Gallop) ---
+    // Adjust cadence & stride slightly for uphill/downhill terrain slope
+    const slopeCadence = 1.0 - smoothedSlope * 0.35; // slightly slower uphill, careful downhill
+    const slopeStride = 1.0 - Math.abs(smoothedSlope) * 0.16;
 
-    if (speedRatio < 0.48) {
-      // 4-beat Walk
-      const t = (speedRatio - 0.05) / 0.43;
-      gaitPhase += dt * lerp(3.4, 5.2, t);
-      const swing = lerp(0.24, 0.36, t);
-      const lift = lerp(0.38, 0.56, t);
+    const gaitFreq =
+      speedRatio < 0.34
+        ? lerp(3.4, 5.2, (speedRatio - 0.05) / 0.29)
+        : speedRatio < 0.60
+          ? lerp(5.2, 8.2, (speedRatio - 0.34) / 0.26)
+          : speedRatio < 0.82
+            ? lerp(8.2, 10.6, (speedRatio - 0.60) / 0.22)
+            : lerp(10.6, 13.6, clamp((speedRatio - 0.82) / 0.18, 0, 1));
+    gaitPhase += dt * gaitFreq * slopeCadence;
 
-      const pBL = sampleLegGait(gaitPhase, swing, lift, false);
-      const pFL = sampleLegGait(gaitPhase + Math.PI * 0.5, swing, lift, true);
-      const pBR = sampleLegGait(gaitPhase + Math.PI, swing, lift, false);
-      const pFR = sampleLegGait(gaitPhase + Math.PI * 1.5, swing, lift, true);
+    // 1) 4-beat lateral WALK (BL -> FL -> BR -> FR)
+    const walkSwing = 0.30 * slopeStride;
+    const walkLegs = {
+      bl: sampleGaitLeg(gaitPhase, walkSwing, 0.44, false, 0.94),
+      fl: sampleGaitLeg(gaitPhase + Math.PI * 0.5, walkSwing, 0.48, true, 0.94),
+      br: sampleGaitLeg(gaitPhase + Math.PI, walkSwing, 0.44, false, 0.94),
+      fr: sampleGaitLeg(gaitPhase + Math.PI * 1.5, walkSwing, 0.48, true, 0.94),
+    };
 
-      applyLegPose(bl, pBL.upperX, pBL.lowerX, blend);
-      applyLegPose(fl, pFL.upperX, pFL.lowerX, blend);
-      applyLegPose(br, pBR.upperX, pBR.lowerX, blend);
-      applyLegPose(fr, pFR.upperX, pFR.lowerX, blend);
+    // 2) 2-beat diagonal TROT (FL+BR, FR+BL)
+    const trotSwing = 0.48 * slopeStride;
+    const trotLegs = {
+      fl: sampleGaitLeg(gaitPhase, trotSwing, 0.78, true, 0.9),
+      br: sampleGaitLeg(gaitPhase, trotSwing, 0.70, false, 0.9),
+      fr: sampleGaitLeg(gaitPhase + Math.PI, trotSwing, 0.78, true, 0.9),
+      bl: sampleGaitLeg(gaitPhase + Math.PI, trotSwing, 0.70, false, 0.9),
+    };
 
-      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase * 2)) * 0.025, blend);
-      bodyBone.rotation.x = lerp(bodyBone.rotation.x, Math.sin(gaitPhase * 2) * 0.014, blend);
-      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(gaitPhase) * 0.024, blend);
-      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.12 + Math.sin(gaitPhase * 2) * 0.04, blend);
-      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
-      headBone.rotation.x = lerp(headBone.rotation.x, 0.02 - Math.sin(gaitPhase * 2) * 0.025, blend);
-    } else if (speedRatio < 0.78) {
-      // 2-beat Trot
-      const t = (speedRatio - 0.48) / 0.3;
-      gaitPhase += dt * lerp(6.8, 9.2, t);
-      const swing = lerp(0.42, 0.56, t);
-      const lift = lerp(0.68, 0.92, t);
+    // 3) 3-beat asymmetric CANTER (BL -> BR+FL -> FR)
+    const canterSwing = 0.64 * slopeStride;
+    const canterLegs = {
+      bl: sampleGaitLeg(gaitPhase, canterSwing, 0.96, false, 0.88),
+      br: sampleGaitLeg(gaitPhase + Math.PI * 0.58, canterSwing, 0.92, false, 0.88),
+      fl: sampleGaitLeg(gaitPhase + Math.PI * 0.58, canterSwing, 1.02, true, 0.88),
+      fr: sampleGaitLeg(gaitPhase + Math.PI * 1.18, canterSwing, 1.05, true, 0.88),
+    };
 
-      const pairA_F = sampleLegGait(gaitPhase, swing, lift, true);
-      const pairA_B = sampleLegGait(gaitPhase, swing, lift, false);
-      const pairB_F = sampleLegGait(gaitPhase + Math.PI, swing, lift, true);
-      const pairB_B = sampleLegGait(gaitPhase + Math.PI, swing, lift, false);
+    // 4) 4-beat high-speed GALLOP (BL -> BR -> FL -> FR with extended reach)
+    const gallopSwing = 0.84 * slopeStride;
+    const gallopLegs = {
+      bl: sampleGaitLeg(gaitPhase, gallopSwing, 1.18, false, 0.84),
+      br: sampleGaitLeg(gaitPhase + 0.36, gallopSwing, 1.18, false, 0.84),
+      fl: sampleGaitLeg(gaitPhase + Math.PI * 0.88, gallopSwing, 1.28, true, 0.84),
+      fr: sampleGaitLeg(gaitPhase + Math.PI * 1.18, gallopSwing, 1.28, true, 0.84),
+    };
 
-      applyLegPose(fl, pairA_F.upperX, pairA_F.lowerX, blend);
-      applyLegPose(br, pairA_B.upperX, pairA_B.lowerX, blend);
-      applyLegPose(fr, pairB_F.upperX, pairB_F.lowerX, blend);
-      applyLegPose(bl, pairB_B.upperX, pairB_B.lowerX, blend);
+    let legs;
+    let bodyBob = 0;
+    let bodyPitch = 0;
+    let bodyRoll = 0;
+    let neckBase = 0.12;
+    let neckCounter = 0;
+    let headPitch = 0.0;
 
-      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase)) * 0.055, blend);
-      bodyBone.rotation.x = lerp(bodyBone.rotation.x, Math.sin(gaitPhase * 2) * 0.024, blend);
-      bodyBone.rotation.z = lerp(bodyBone.rotation.z, Math.sin(gaitPhase) * 0.016, blend);
-      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.08 + Math.sin(gaitPhase * 2) * 0.03, blend);
-      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
-      headBone.rotation.x = lerp(headBone.rotation.x, -0.04, blend);
+    if (speedRatio < 0.34) {
+      legs = walkLegs;
+      bodyBob = Math.abs(Math.sin(gaitPhase * 2)) * 0.024;
+      bodyPitch = Math.sin(gaitPhase * 2) * 0.014;
+      bodyRoll = Math.sin(gaitPhase) * 0.024;
+      neckBase = 0.12;
+      neckCounter = Math.sin(gaitPhase * 2) * 0.055;
+      headPitch = 0.02 - Math.sin(gaitPhase * 2) * 0.035;
+    } else if (speedRatio < 0.44) {
+      const w = smoothstep(0.34, 0.44, speedRatio);
+      legs = {
+        bl: blendLegs(walkLegs.bl, trotLegs.bl, w),
+        fl: blendLegs(walkLegs.fl, trotLegs.fl, w),
+        br: blendLegs(walkLegs.br, trotLegs.br, w),
+        fr: blendLegs(walkLegs.fr, trotLegs.fr, w),
+      };
+      bodyBob = lerp(Math.abs(Math.sin(gaitPhase * 2)) * 0.024, Math.abs(Math.sin(gaitPhase)) * 0.052, w);
+      bodyPitch = lerp(Math.sin(gaitPhase * 2) * 0.014, Math.sin(gaitPhase * 2) * 0.024, w);
+      bodyRoll = lerp(Math.sin(gaitPhase) * 0.024, Math.sin(gaitPhase) * 0.015, w);
+      neckBase = lerp(0.12, 0.09, w);
+      neckCounter = lerp(Math.sin(gaitPhase * 2) * 0.055, Math.sin(gaitPhase * 2) * 0.04, w);
+      headPitch = lerp(0.02, -0.02, w);
+    } else if (speedRatio < 0.60) {
+      legs = trotLegs;
+      bodyBob = Math.abs(Math.sin(gaitPhase)) * 0.052;
+      bodyPitch = Math.sin(gaitPhase * 2) * 0.024;
+      bodyRoll = Math.sin(gaitPhase) * 0.015;
+      neckBase = 0.09;
+      neckCounter = Math.sin(gaitPhase * 2) * 0.04;
+      headPitch = -0.02;
+    } else if (speedRatio < 0.70) {
+      const w = smoothstep(0.60, 0.70, speedRatio);
+      legs = {
+        bl: blendLegs(trotLegs.bl, canterLegs.bl, w),
+        fl: blendLegs(trotLegs.fl, canterLegs.fl, w),
+        br: blendLegs(trotLegs.br, canterLegs.br, w),
+        fr: blendLegs(trotLegs.fr, canterLegs.fr, w),
+      };
+      bodyBob = lerp(Math.abs(Math.sin(gaitPhase)) * 0.052, Math.abs(Math.sin(gaitPhase)) * 0.078, w);
+      bodyPitch = lerp(Math.sin(gaitPhase * 2) * 0.024, Math.sin(gaitPhase) * 0.068, w);
+      bodyRoll = lerp(Math.sin(gaitPhase) * 0.015, Math.sin(gaitPhase) * 0.018, w);
+      neckBase = lerp(0.09, 0.22, w);
+      neckCounter = Math.sin(gaitPhase) * 0.07;
+      headPitch = lerp(-0.02, -0.1, w);
+    } else if (speedRatio < 0.82) {
+      legs = canterLegs;
+      bodyBob = Math.abs(Math.sin(gaitPhase)) * 0.078;
+      bodyPitch = Math.sin(gaitPhase) * 0.068;
+      bodyRoll = Math.sin(gaitPhase) * 0.018;
+      neckBase = 0.22;
+      neckCounter = -Math.sin(gaitPhase) * 0.07; // counter-swing balance!
+      headPitch = -0.1 + Math.sin(gaitPhase) * 0.04;
+    } else if (speedRatio < 0.90) {
+      const w = smoothstep(0.82, 0.90, speedRatio);
+      legs = {
+        bl: blendLegs(canterLegs.bl, gallopLegs.bl, w),
+        fl: blendLegs(canterLegs.fl, gallopLegs.fl, w),
+        br: blendLegs(canterLegs.br, gallopLegs.br, w),
+        fr: blendLegs(canterLegs.fr, gallopLegs.fr, w),
+      };
+      bodyBob = lerp(Math.abs(Math.sin(gaitPhase)) * 0.078, Math.abs(Math.sin(gaitPhase)) * 0.10, w);
+      bodyPitch = lerp(Math.sin(gaitPhase) * 0.068, Math.sin(gaitPhase) * 0.095, w);
+      bodyRoll = lerp(Math.sin(gaitPhase) * 0.018, 0, w);
+      neckBase = lerp(0.22, 0.34, w);
+      neckCounter = -Math.sin(gaitPhase) * 0.085;
+      headPitch = lerp(-0.1, -0.18, w);
     } else {
-      // Full Gallop / Sprint
-      const t = clamp((speedRatio - 0.78) / 0.22, 0, 1);
-      gaitPhase += dt * lerp(10.5, 13.8, t);
-      const swing = lerp(0.66, 0.88, t);
-      const lift = lerp(0.95, 1.28, t);
-
-      const pBL = sampleLegGait(gaitPhase, swing, lift, false);
-      const pBR = sampleLegGait(gaitPhase + 0.35, swing, lift, false);
-      const pFL = sampleLegGait(gaitPhase + Math.PI * 0.9, swing, lift, true);
-      const pFR = sampleLegGait(gaitPhase + Math.PI * 1.15, swing, lift, true);
-
-      applyLegPose(bl, pBL.upperX, pBL.lowerX, blend);
-      applyLegPose(br, pBR.upperX, pBR.lowerX, blend);
-      applyLegPose(fl, pFL.upperX, pFL.lowerX, blend);
-      applyLegPose(fr, pFR.upperX, pFR.lowerX, blend);
-
-      bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + Math.abs(Math.sin(gaitPhase)) * 0.1, blend);
-      bodyBone.rotation.x = lerp(bodyBone.rotation.x, Math.sin(gaitPhase) * 0.09, blend);
-      bodyBone.rotation.z = lerp(bodyBone.rotation.z, 0, blend);
-      neckBone.rotation.x = lerp(neckBone.rotation.x, 0.32 + Math.sin(gaitPhase) * 0.05, blend);
-      neckBone.rotation.z = lerp(neckBone.rotation.z, 0, blend);
-      headBone.rotation.x = lerp(headBone.rotation.x, -0.18, blend);
+      legs = gallopLegs;
+      bodyBob = Math.abs(Math.sin(gaitPhase)) * 0.10;
+      bodyPitch = Math.sin(gaitPhase) * 0.095;
+      bodyRoll = 0;
+      neckBase = 0.34;
+      neckCounter = -Math.sin(gaitPhase) * 0.09; // strong gallop counter-swing
+      headPitch = -0.18 + Math.sin(gaitPhase) * 0.05;
     }
+
+    // Subtle ground-contact terrain sink averaged across stance hooves
+    const avgSink = (legs.bl.contactSink + legs.fl.contactSink + legs.br.contactSink + legs.fr.contactSink) * 0.35;
+
+    applyLegPose(bl, legs.bl.upperX, legs.bl.lowerX, blend);
+    applyLegPose(fl, legs.fl.upperX, legs.fl.lowerX, blend);
+    applyLegPose(br, legs.br.upperX, legs.br.lowerX, blend);
+    applyLegPose(fr, legs.fr.upperX, legs.fr.lowerX, blend);
+
+    // Slope pitch + counter-balanced neck lean (lowers neck slightly uphill for traction)
+    bodyBone.position.y = lerp(bodyBone.position.y, STAND_BODY_Y + bodyBob - avgSink - landDip, blend);
+    bodyBone.rotation.x = lerp(bodyBone.rotation.x, bodyPitch - smoothedSlope * 0.72 + landDip * 0.85, blend);
+    bodyBone.rotation.z = lerp(bodyBone.rotation.z, bodyRoll - yawRate * 0.055 * speedRatio, blend);
+    neckBone.rotation.x = lerp(neckBone.rotation.x, neckBase + neckCounter + smoothedSlope * 0.42 + landDip * 1.1, blend);
+    neckBone.rotation.z = lerp(neckBone.rotation.z, -bodyRoll * 0.65 - yawRate * 0.08 * speedRatio, blend);
+    headBone.rotation.x = lerp(headBone.rotation.x, headPitch - neckCounter * 0.45, blend);
   }
 
   function updateIdleAI(dt, elapsed, corralBounds, otherHorses, getTerrainHeight) {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createOldShatterhandCharacter } from './character.js?v=36';
 import { createWesternTown } from './town.js?v=34';
 import { setTextureAnisotropy } from './textures.js?v=34';
-import { createHorse, HORSE_PRESETS } from './horse.js?v=41';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=42';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -680,8 +680,13 @@ function animate() {
     }
 
     const hSpeedRatio = THREE.MathUtils.clamp(horseSpeed / h.preset.topSpeed, 0, 1);
+    const fSin = Math.sin(h.facing);
+    const fCos = Math.cos(h.facing);
+    const hFrontY = town.getTerrainHeight(h.root.position.x + fSin * 1.1, h.root.position.z + fCos * 1.1);
+    const hBackY = town.getTerrainHeight(h.root.position.x - fSin * 1.1, h.root.position.z - fCos * 1.1);
+    const terrainSlope = Math.atan2(hFrontY - hBackY, 2.2);
     h.setShadowHeightOffset(Math.max(0, h.root.position.y - hGroundY));
-    h.updateAnimation(dt, hSpeedRatio, horseGrounded, horseVelY, elapsed);
+    h.updateAnimation(dt, hSpeedRatio, horseGrounded, horseVelY, elapsed, terrainSlope);
 
     // Seat rider directly on the saddle anchor
     h.getSeatWorldPosition(playerPos);
