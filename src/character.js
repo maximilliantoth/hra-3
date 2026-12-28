@@ -6,7 +6,7 @@ import {
   createLeatherPBR,
   createMetalPBR,
   createWoodPlankPBR,
-} from './textures.js?v=23';
+} from './textures.js?v=24';
 
 function makeFabricMaterial(pbr, { sheenHex = 0xeed9be, ...extra } = {}) {
   return new THREE.MeshPhysicalMaterial({
@@ -755,6 +755,8 @@ export function createOldShatterhandCharacter() {
   let landingTimer = 0;
   let landingStrength = 0;
   let baseModelY = 0;
+  let mountBlend = 0;
+  let riderBones = null;
 
   function findBone(rootObj, candidates) {
     let found = null;
@@ -891,6 +893,20 @@ export function createOldShatterhandCharacter() {
       actions.Run.setEffectiveWeight(0);
     }
 
+    // Cache leg/arm/spine bones for realistic horseback riding pose
+    riderBones = {
+      hips: findBone(model, ['hips']),
+      spine: findBone(model, ['spine1', 'spine']),
+      leftUpLeg: findBone(model, ['leftupleg']),
+      rightUpLeg: findBone(model, ['rightupleg']),
+      leftLeg: findBone(model, ['leftleg']),
+      rightLeg: findBone(model, ['rightleg']),
+      leftArm: findBone(model, ['leftarm']),
+      rightArm: findBone(model, ['rightarm']),
+      leftForeArm: findBone(model, ['leftforearm']),
+      rightForeArm: findBone(model, ['rightforearm']),
+    };
+
     root.add(model);
     loaded = true;
   }
@@ -909,7 +925,7 @@ export function createOldShatterhandCharacter() {
   const lerp = THREE.MathUtils.lerp;
   const clamp = THREE.MathUtils.clamp;
 
-  function updateAnimation(dt, speedRatio, isGrounded, velY = 0) {
+  function updateAnimation(dt, speedRatio, isGrounded, velY = 0, isMounted = false, mountPhase = 0) {
     if (!loaded || !mixer || !actions || !model) return;
     bandanaTime += dt;
 
@@ -956,7 +972,11 @@ export function createOldShatterhandCharacter() {
     }
 
     let target = 'Idle';
-    if (!isGrounded) {
+    if (isMounted) {
+      target = 'Idle';
+      model.rotation.x = lerp(model.rotation.x, 0, Math.min(1, dt * 10));
+      model.position.y = lerp(model.position.y, baseModelY - 0.86, Math.min(1, dt * 12));
+    } else if (!isGrounded) {
       lastAirVelY = velY;
       target = 'Run';
       const tilt = clamp(-velY * 0.025, -0.14, 0.14);
@@ -972,13 +992,15 @@ export function createOldShatterhandCharacter() {
       model.rotation.x = lerp(model.rotation.x, 0, Math.min(1, dt * 10));
     }
 
-    if (isGrounded && landingTimer > 0) {
-      landingTimer = Math.max(0, landingTimer - dt);
-      const t = landingTimer / 0.28;
-      const dip = Math.sin(t * Math.PI) * 0.08 * landingStrength;
-      model.position.y = baseModelY - dip;
-    } else if (isGrounded) {
-      model.position.y = lerp(model.position.y, baseModelY, Math.min(1, dt * 12));
+    if (!isMounted) {
+      if (isGrounded && landingTimer > 0) {
+        landingTimer = Math.max(0, landingTimer - dt);
+        const t = landingTimer / 0.28;
+        const dip = Math.sin(t * Math.PI) * 0.08 * landingStrength;
+        model.position.y = baseModelY - dip;
+      } else if (isGrounded) {
+        model.position.y = lerp(model.position.y, baseModelY, Math.min(1, dt * 12));
+      }
     }
 
     const blendRate = Math.min(1, dt * 9);
@@ -995,6 +1017,49 @@ export function createOldShatterhandCharacter() {
     });
 
     mixer.update(dt);
+
+    // Smoothly blend into realistic astride horseback riding pose
+    const targetMount = isMounted ? 1.0 : mountPhase;
+    mountBlend = lerp(mountBlend, targetMount, Math.min(1, dt * 10));
+    if (riderBones && mountBlend > 0.005) {
+      const m = mountBlend;
+      const gallopLean = isMounted ? speedRatio * 0.22 : 0;
+      const bounce = isMounted ? Math.sin(bandanaTime * (5.5 + speedRatio * 7.5)) * speedRatio * 0.06 : 0;
+
+      if (riderBones.spine) {
+        riderBones.spine.rotation.x = lerp(riderBones.spine.rotation.x, 0.08 + gallopLean + bounce, m);
+      }
+      // Spread thighs astride the horse barrel and bend knees into stirrups
+      if (riderBones.leftUpLeg) {
+        riderBones.leftUpLeg.rotation.x = lerp(riderBones.leftUpLeg.rotation.x, -1.05, m);
+        riderBones.leftUpLeg.rotation.z = lerp(riderBones.leftUpLeg.rotation.z, 0.48, m);
+      }
+      if (riderBones.rightUpLeg) {
+        riderBones.rightUpLeg.rotation.x = lerp(riderBones.rightUpLeg.rotation.x, -1.05, m);
+        riderBones.rightUpLeg.rotation.z = lerp(riderBones.rightUpLeg.rotation.z, -0.48, m);
+      }
+      if (riderBones.leftLeg) {
+        riderBones.leftLeg.rotation.x = lerp(riderBones.leftLeg.rotation.x, 1.15, m);
+      }
+      if (riderBones.rightLeg) {
+        riderBones.rightLeg.rotation.x = lerp(riderBones.rightLeg.rotation.x, 1.15, m);
+      }
+      // Hands forward holding the leather reins
+      if (riderBones.leftArm) {
+        riderBones.leftArm.rotation.x = lerp(riderBones.leftArm.rotation.x, -0.58 + gallopLean * 0.4, m);
+        riderBones.leftArm.rotation.z = lerp(riderBones.leftArm.rotation.z, -0.22, m);
+      }
+      if (riderBones.rightArm) {
+        riderBones.rightArm.rotation.x = lerp(riderBones.rightArm.rotation.x, -0.58 + gallopLean * 0.4, m);
+        riderBones.rightArm.rotation.z = lerp(riderBones.rightArm.rotation.z, 0.22, m);
+      }
+      if (riderBones.leftForeArm) {
+        riderBones.leftForeArm.rotation.x = lerp(riderBones.leftForeArm.rotation.x, -0.45, m);
+      }
+      if (riderBones.rightForeArm) {
+        riderBones.rightForeArm.rotation.x = lerp(riderBones.rightForeArm.rotation.x, -0.45, m);
+      }
+    }
   }
 
   return {

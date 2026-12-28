@@ -10,7 +10,7 @@ import {
   createDesertRockPBR,
   createCactusPBR,
   createMetalPBR,
-} from './textures.js?v=23';
+} from './textures.js?v=24';
 
 function makePBRMaterial(pbr, extra = {}) {
   const matParams = {
@@ -1035,6 +1035,152 @@ export function createWesternTown() {
   addPrairieWagon(group, -6.2, -33.5, 0.25, shared.porchDeckMat, wagonCanvasMat, shared.railMat);
   colliders.push({ minX: -8.0, maxX: -4.4, minZ: -35.8, maxZ: -31.2, maxY: 2.6 });
 
+  // --- Wooden Horse Corral / Paddock at the North End of the Village ---
+  const corralBounds = { minX: -9.0, maxX: 9.0, minZ: -52.0, maxZ: -38.0 };
+  const corralGroup = new THREE.Group();
+  corralGroup.name = 'VillageHorseCorral';
+  const fenceWoodMat = makePBRMaterial(createWoodPlankPBR('#6a482c', 485, false, 2, 1), {
+    normalScale: new THREE.Vector2(0.95, 0.95),
+  });
+  const hayMat = makePBRMaterial(createCanvasFabricPBR('#c9a252', 715, 2, 2), {
+    normalScale: new THREE.Vector2(0.9, 0.9),
+  });
+
+  function addFenceSegment(x1, z1, x2, z2) {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    const midX = (x1 + x2) / 2;
+    const midZ = (z1 + z2) / 2;
+    const angle = Math.atan2(dx, dz);
+
+    // Horizontal rails (3-rail western split-rail fence)
+    [0.42, 0.88, 1.34].forEach((ry) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, len), fenceWoodMat);
+      rail.position.set(midX, ry, midZ);
+      rail.rotation.y = angle;
+      rail.castShadow = true;
+      rail.receiveShadow = true;
+      corralGroup.add(rail);
+    });
+
+    // Vertical wooden posts along segment
+    const postCount = Math.max(2, Math.round(len / 3.0) + 1);
+    for (let i = 0; i < postCount; i++) {
+      const t = i / (postCount - 1);
+      const px = THREE.MathUtils.lerp(x1, x2, t);
+      const pz = THREE.MathUtils.lerp(z1, z2, t);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.62, 0.22), postWoodMat);
+      post.position.set(px, 0.81, pz);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      corralGroup.add(post);
+    }
+
+    // World AABB collider
+    const pad = 0.18;
+    colliders.push({
+      minX: Math.min(x1, x2) - pad,
+      maxX: Math.max(x1, x2) + pad,
+      minZ: Math.min(z1, z2) - pad,
+      maxZ: Math.max(z1, z2) + pad,
+      maxY: 1.65,
+    });
+  }
+
+  // North, West, East fences
+  addFenceSegment(corralBounds.minX, corralBounds.minZ, corralBounds.maxX, corralBounds.minZ);
+  addFenceSegment(corralBounds.minX, corralBounds.minZ, corralBounds.minX, corralBounds.maxZ);
+  addFenceSegment(corralBounds.maxX, corralBounds.minZ, corralBounds.maxX, corralBounds.maxZ);
+
+  // South fence facing the village street with a wide 4.8m open gateway (-2.4 to +2.4)
+  addFenceSegment(corralBounds.minX, corralBounds.maxZ, -2.4, corralBounds.maxZ);
+  addFenceSegment(2.4, corralBounds.maxZ, corralBounds.maxX, corralBounds.maxZ);
+
+  // Tall western gateway posts + overhead wooden crossbar
+  [-2.4, 2.4].forEach((gx) => {
+    const gPost = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.3, 0.28), postWoodMat);
+    gPost.position.set(gx, 1.65, corralBounds.maxZ);
+    gPost.castShadow = true;
+    gPost.receiveShadow = true;
+    corralGroup.add(gPost);
+  });
+  const gateBeam = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.24, 0.24), postWoodMat);
+  gateBeam.position.set(0, 3.18, corralBounds.maxZ);
+  gateBeam.castShadow = true;
+  corralGroup.add(gateBeam);
+
+  // Open wooden gate swinging inward on the right post
+  const openGatePivot = new THREE.Group();
+  openGatePivot.position.set(2.35, 0, corralBounds.maxZ);
+  openGatePivot.rotation.y = Math.PI * 0.62;
+  [0.45, 0.9, 1.32].forEach((ry) => {
+    const gRail = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.12, 0.09), fenceWoodMat);
+    gRail.position.set(-1.18, ry, 0);
+    gRail.castShadow = true;
+    openGatePivot.add(gRail);
+  });
+  const gEnd = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.15, 0.11), fenceWoodMat);
+  gEnd.position.set(-2.32, 0.88, 0);
+  openGatePivot.add(gEnd);
+  corralGroup.add(openGatePivot);
+
+  // Subtle packed-dirt ground inside the corral
+  const corralFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(17.4, 13.4),
+    makePBRMaterial(createRoadGravelPBR(), {
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  corralFloor.rotation.x = -Math.PI / 2;
+  corralFloor.position.set(0, 0.04, -45.0);
+  corralFloor.receiveShadow = true;
+  corralGroup.add(corralFloor);
+
+  // Water trough inside north-west corner of the corral
+  const corralTrough = new THREE.Group();
+  corralTrough.position.set(-6.8, 0, -50.2);
+  addBox(corralTrough, 2.6, 0.65, 1.0, shared.barrelMat, 0, 0.325, 0, true);
+  const corralWater = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.3, 0.76),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x3b6978,
+      roughness: 0.06,
+      metalness: 0.1,
+      reflectivity: 1.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+    })
+  );
+  corralWater.rotation.x = -Math.PI / 2;
+  corralWater.position.y = 0.62;
+  corralTrough.add(corralWater);
+  corralGroup.add(corralTrough);
+  colliders.push({ minX: -8.1, maxX: -5.5, minZ: -50.7, maxZ: -49.7, maxY: 0.8 });
+
+  // Hay bales stacked inside north-east corner of the corral
+  [
+    [6.6, 0.36, -50.1, 0.08],
+    [6.9, 0.36, -48.9, -0.18],
+    [6.75, 1.04, -49.5, 0.24],
+  ].forEach(([hx, hy, hz, hrot]) => {
+    const bale = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.68, 0.9), hayMat);
+    bale.position.set(hx, hy, hz);
+    bale.rotation.y = hrot;
+    bale.castShadow = true;
+    bale.receiveShadow = true;
+    corralGroup.add(bale);
+  });
+  colliders.push({ minX: 5.7, maxX: 7.75, minZ: -50.65, maxZ: -48.35, maxY: 1.45 });
+
+  // Warm corner lantern posts flanking the corral gate
+  addLanternPost(corralGroup, -3.2, corralBounds.maxZ + 0.55, postWoodMat, shared.ironMat, shared.lanternGlowMat, lanternLights);
+  addLanternPost(corralGroup, 3.2, corralBounds.maxZ + 0.55, postWoodMat, shared.ironMat, shared.lanternGlowMat, lanternLights);
+
+  group.add(corralGroup);
+
   // Water trough outside the Hotel / Saloon edge
   const trough = new THREE.Group();
   trough.position.set(8.6, 0, -1.0);
@@ -1073,7 +1219,7 @@ export function createWesternTown() {
     return v;
   }
   function insideTownCore(wx, wz) {
-    return Math.abs(wx) < 23 && Math.abs(wz) < 34;
+    return Math.abs(wx) < 23 && wz > -58 && wz < 34;
   }
   let iSeed = 9001;
   function iRand() {
@@ -1376,6 +1522,7 @@ export function createWesternTown() {
     group,
     colliders,
     locations,
+    corralBounds,
     getTerrainHeight,
     update,
   };

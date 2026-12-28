@@ -1,10 +1,12 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=23';
-import { createWesternTown } from './town.js?v=23';
-import { setTextureAnisotropy } from './textures.js?v=23';
+import { createOldShatterhandCharacter } from './character.js?v=24';
+import { createWesternTown } from './town.js?v=24';
+import { setTextureAnisotropy } from './textures.js?v=24';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=24';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
+const mountPromptEl = document.getElementById('mount-prompt');
 
 // --- Renderer ---
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -121,6 +123,63 @@ playerChar.root.position.copy(playerPos);
 playerChar.root.rotation.y = playerFacing;
 scene.add(playerChar.root);
 
+// --- 3 Distinct Horses inside the Village Corral ---
+const horses = [
+  createHorse(HORSE_PRESETS[0], -4.2, -44.2, 0.45),
+  createHorse(HORSE_PRESETS[1], 0.0, -46.8, 0.12),
+  createHorse(HORSE_PRESETS[2], 4.2, -43.8, -0.55),
+];
+horses.forEach((h) => scene.add(h.root));
+
+// --- Riding & Mounting State ---
+let mountState = 'foot'; // 'foot' | 'mounting' | 'mounted' | 'dismounting'
+let activeHorse = null;
+let mountTimer = 0;
+const MOUNT_DURATION = 0.52;
+const DISMOUNT_DURATION = 0.46;
+const mountStartPos = new THREE.Vector3();
+const mountEndPos = new THREE.Vector3();
+let horseSpeed = 0;
+let horseVelY = 0;
+let horseGrounded = true;
+let nearestHorse = null;
+
+function findNearestMountableHorse(maxDist = 3.1) {
+  let best = null;
+  let bestDist = maxDist;
+  for (let i = 0; i < horses.length; i++) {
+    const h = horses[i];
+    const d = Math.hypot(playerPos.x - h.root.position.x, playerPos.z - h.root.position.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = h;
+    }
+  }
+  return best;
+}
+
+function tryToggleMount() {
+  if (mountState === 'foot') {
+    const target = findNearestMountableHorse(3.2);
+    if (!target) return;
+    activeHorse = target;
+    mountState = 'mounting';
+    mountTimer = 0;
+    mountStartPos.copy(playerPos);
+    activeHorse.getSeatWorldPosition(mountEndPos);
+    playerVelY = 0;
+    isGrounded = true;
+  } else if (mountState === 'mounted' && horseGrounded) {
+    mountState = 'dismounting';
+    mountTimer = 0;
+    activeHorse.getSeatWorldPosition(mountStartPos);
+    activeHorse.getMountSidePosition(-1, mountEndPos);
+    resolveCollisions(mountEndPos, 0.48);
+    mountEndPos.y = town.getTerrainHeight(mountEndPos.x, mountEndPos.z);
+    horseSpeed = 0;
+  }
+}
+
 // --- Subtle Boot Dust Puff Particles ---
 const dustParticles = [];
 const dustGeo = new THREE.SphereGeometry(0.14, 6, 6);
@@ -165,9 +224,13 @@ let camDistIndex = 0;
 let camDist = camDistances[camDistIndex];
 
 window.addEventListener('keydown', (e) => {
+  const wasDown = !!keys[e.code];
   keys[e.code] = true;
   if (e.code === 'KeyV' && isPlaying) {
     camDistIndex = (camDistIndex + 1) % camDistances.length;
+  }
+  if (e.code === 'KeyE' && isPlaying && !wasDown) {
+    tryToggleMount();
   }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     e.preventDefault();
@@ -342,16 +405,16 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
-  // Allow smooth keyboard camera turning (Q/E left/right, R/F up/down)
+  // Allow smooth keyboard camera turning (Q left, R/F up/down; E mounts/dismounts horses)
   if (isPlaying) {
     if (keys['KeyQ']) camYaw += 3.4 * dt;
-    if (keys['KeyE']) camYaw -= 3.4 * dt;
     if (keys['KeyR']) camPitch = THREE.MathUtils.clamp(camPitch - 2.2 * dt, -0.55, 1.15);
     if (keys['KeyF']) camPitch = THREE.MathUtils.clamp(camPitch + 2.2 * dt, -0.55, 1.15);
   }
 
-  // Smooth zoom distance target
-  const targetDist = camDistances[camDistIndex];
+  // Smooth zoom distance target (pull back comfortably when horseback riding)
+  const rideZoomBoost = mountState === 'mounted' || mountState === 'mounting' ? 2.1 : 0;
+  const targetDist = camDistances[camDistIndex] + rideZoomBoost;
   camDist = THREE.MathUtils.lerp(camDist, targetDist, dt * 4);
 
   // Movement input
@@ -366,71 +429,246 @@ function animate() {
 
   const hasInput = moveX !== 0 || moveZ !== 0;
   const sprinting = !!(keys['ShiftLeft'] || keys['ShiftRight']);
-  const maxSpeed = sprinting ? 9.4 : 4.8;
   let speedRatio = 0;
   let speedMode = 'Stojí';
 
-  if (hasInput) {
-    const len = Math.hypot(moveX, moveZ);
-    moveX /= len;
-    moveZ /= len;
+  if (mountState === 'mounting' && activeHorse) {
+    mountTimer += dt;
+    const t = Math.min(1, mountTimer / MOUNT_DURATION);
+    const smoothT = t * t * (3 - 2 * t);
+    activeHorse.getSeatWorldPosition(mountEndPos);
 
-    // Rotate input by camera yaw
-    const sinY = Math.sin(camYaw);
-    const cosY = Math.cos(camYaw);
-    const worldDirX = moveX * cosY + moveZ * sinY;
-    const worldDirZ = -moveX * sinY + moveZ * cosY;
+    // Parabolic swing-up arc into the saddle
+    playerPos.lerpVectors(mountStartPos, mountEndPos, smoothT);
+    playerPos.y += Math.sin(t * Math.PI) * 0.58;
+    playerFacing = lerpAngle(playerFacing, activeHorse.facing, Math.min(1, dt * 10));
 
-    playerPos.x += worldDirX * maxSpeed * dt;
-    playerPos.z += worldDirZ * maxSpeed * dt;
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(0.8);
+    playerChar.updateAnimation(dt, 0, true, 0, false, smoothT);
 
-    // Smoothly turn Old Shatterhand toward movement direction
-    const targetFacing = Math.atan2(worldDirX, worldDirZ);
-    playerFacing = lerpAngle(playerFacing, targetFacing, Math.min(1, dt * 11));
+    if (t >= 1) {
+      mountState = 'mounted';
+      horseSpeed = 0;
+      horseVelY = 0;
+      horseGrounded = true;
+    }
+  } else if (mountState === 'dismounting' && activeHorse) {
+    mountTimer += dt;
+    const t = Math.min(1, mountTimer / DISMOUNT_DURATION);
+    const smoothT = t * t * (3 - 2 * t);
+    activeHorse.getSeatWorldPosition(mountStartPos);
 
-    speedRatio = sprinting ? 1.0 : 0.55;
-    speedMode = sprinting ? 'Beh' : 'Chôdza';
+    // Parabolic swing-down arc onto the left side of the horse
+    playerPos.lerpVectors(mountStartPos, mountEndPos, smoothT);
+    playerPos.y += Math.sin(t * Math.PI) * 0.42;
+    playerFacing = lerpAngle(playerFacing, activeHorse.facing, Math.min(1, dt * 10));
 
-    // Spawn dust puffs when moving on ground
-    if (isGrounded) {
-      dustTimer += dt;
-      const interval = sprinting ? 0.1 : 0.24;
-      if (dustTimer >= interval) {
-        dustTimer = 0;
-        spawnDust(playerPos.x, playerPos.y, playerPos.z);
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(Math.max(0, playerPos.y - mountEndPos.y));
+    playerChar.updateAnimation(dt, 0, true, 0, false, 1 - smoothT);
+
+    if (t >= 1) {
+      mountState = 'foot';
+      playerPos.copy(mountEndPos);
+      isGrounded = true;
+      playerVelY = 0;
+      activeHorse = null;
+    }
+  } else if (mountState === 'mounted' && activeHorse) {
+    const h = activeHorse;
+    const maxHorseSpeed = sprinting ? h.preset.topSpeed : 6.4;
+
+    if (hasInput) {
+      const len = Math.hypot(moveX, moveZ);
+      moveX /= len;
+      moveZ /= len;
+
+      const sinY = Math.sin(camYaw);
+      const cosY = Math.cos(camYaw);
+      const worldDirX = moveX * cosY + moveZ * sinY;
+      const worldDirZ = -moveX * sinY + moveZ * cosY;
+
+      const targetFacing = Math.atan2(worldDirX, worldDirZ);
+      h.facing = lerpAngle(h.facing, targetFacing, Math.min(1, dt * (sprinting ? 4.8 : 6.2)));
+      horseSpeed = THREE.MathUtils.lerp(horseSpeed, maxHorseSpeed, Math.min(1, dt * 5.2));
+    } else {
+      horseSpeed = THREE.MathUtils.lerp(horseSpeed, 0, Math.min(1, dt * 6.0));
+      if (horseSpeed < 0.08) horseSpeed = 0;
+    }
+
+    // Move horse along its facing direction for natural turning radius
+    if (horseSpeed > 0.02) {
+      h.root.position.x += Math.sin(h.facing) * horseSpeed * dt;
+      h.root.position.z += Math.cos(h.facing) * horseSpeed * dt;
+      resolveCollisions(h.root.position, 0.85);
+
+      const cb = town.corralBounds;
+      if (
+        h.root.position.x < cb.minX - 0.5 ||
+        h.root.position.x > cb.maxX + 0.5 ||
+        h.root.position.z < cb.minZ - 0.5 ||
+        h.root.position.z > cb.maxZ + 0.5
+      ) {
+        h.hasLeftCorral = true;
+      }
+
+      if (horseGrounded && horseSpeed > 2.2) {
+        dustTimer += dt;
+        const interval = sprinting ? 0.07 : 0.17;
+        if (dustTimer >= interval) {
+          dustTimer = 0;
+          spawnDust(h.root.position.x, h.root.position.y, h.root.position.z);
+        }
       }
     }
-  }
 
-  // Collisions with buildings & desert boulders
-  resolveCollisions(playerPos, 0.48);
+    // Horse ground height & jumping physics
+    const hGroundY = town.getTerrainHeight(h.root.position.x, h.root.position.z);
+    if (isPlaying && keys['Space'] && horseGrounded) {
+      horseVelY = h.preset.jumpPower;
+      horseGrounded = false;
+      spawnDust(h.root.position.x, h.root.position.y, h.root.position.z);
+    }
 
-  // Ground height & jumping physics
-  const groundY = town.getTerrainHeight(playerPos.x, playerPos.z);
-  if (isPlaying && keys['Space'] && isGrounded) {
-    playerVelY = 7.4;
-    isGrounded = false;
-    spawnDust(playerPos.x, playerPos.y, playerPos.z);
-  }
+    if (!horseGrounded) {
+      horseVelY -= 19.5 * dt;
+      h.root.position.y += horseVelY * dt;
+      if (h.root.position.y <= hGroundY) {
+        h.root.position.y = hGroundY;
+        horseVelY = 0;
+        horseGrounded = true;
+        spawnDust(h.root.position.x, h.root.position.y, h.root.position.z);
+      }
+    } else {
+      h.root.position.y = THREE.MathUtils.lerp(h.root.position.y, hGroundY, Math.min(1, dt * 14));
+    }
 
-  if (!isGrounded) {
-    playerVelY -= 19.5 * dt;
-    playerPos.y += playerVelY * dt;
-    if (playerPos.y <= groundY) {
-      playerPos.y = groundY;
-      playerVelY = 0;
-      isGrounded = true;
+    const hSpeedRatio = THREE.MathUtils.clamp(horseSpeed / h.preset.topSpeed, 0, 1);
+    h.setShadowHeightOffset(Math.max(0, h.root.position.y - hGroundY));
+    h.updateAnimation(dt, hSpeedRatio, horseGrounded, horseVelY, elapsed);
+
+    // Seat rider directly on the saddle anchor
+    h.getSeatWorldPosition(playerPos);
+    playerFacing = h.facing;
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(Math.max(0, h.root.position.y - hGroundY) + 2.5);
+    playerChar.updateAnimation(dt, hSpeedRatio, horseGrounded, horseVelY, true, 1);
+
+    speedRatio = hSpeedRatio;
+    speedMode = horseSpeed > 8.5 ? 'Cval' : horseSpeed > 0.5 ? 'Krok' : 'V sedle';
+  } else {
+    // On foot
+    const maxSpeed = sprinting ? 9.4 : 4.8;
+    if (hasInput) {
+      const len = Math.hypot(moveX, moveZ);
+      moveX /= len;
+      moveZ /= len;
+
+      // Rotate input by camera yaw
+      const sinY = Math.sin(camYaw);
+      const cosY = Math.cos(camYaw);
+      const worldDirX = moveX * cosY + moveZ * sinY;
+      const worldDirZ = -moveX * sinY + moveZ * cosY;
+
+      playerPos.x += worldDirX * maxSpeed * dt;
+      playerPos.z += worldDirZ * maxSpeed * dt;
+
+      // Smoothly turn Old Shatterhand toward movement direction
+      const targetFacing = Math.atan2(worldDirX, worldDirZ);
+      playerFacing = lerpAngle(playerFacing, targetFacing, Math.min(1, dt * 11));
+
+      speedRatio = sprinting ? 1.0 : 0.55;
+      speedMode = sprinting ? 'Beh' : 'Chôdza';
+
+      // Spawn dust puffs when moving on ground
+      if (isGrounded) {
+        dustTimer += dt;
+        const interval = sprinting ? 0.1 : 0.24;
+        if (dustTimer >= interval) {
+          dustTimer = 0;
+          spawnDust(playerPos.x, playerPos.y, playerPos.z);
+        }
+      }
+    }
+
+    // Collisions with buildings & desert boulders
+    resolveCollisions(playerPos, 0.48);
+
+    // Gentle separation from horses when on foot
+    for (let i = 0; i < horses.length; i++) {
+      const hp = horses[i].root.position;
+      const dx = playerPos.x - hp.x;
+      const dz = playerPos.z - hp.z;
+      const dist = Math.hypot(dx, dz);
+      const minDist = 1.08;
+      if (dist > 0.001 && dist < minDist) {
+        const push = minDist - dist;
+        playerPos.x += (dx / dist) * push;
+        playerPos.z += (dz / dist) * push;
+      }
+    }
+
+    // Ground height & jumping physics
+    const groundY = town.getTerrainHeight(playerPos.x, playerPos.z);
+    if (isPlaying && keys['Space'] && isGrounded) {
+      playerVelY = 7.4;
+      isGrounded = false;
       spawnDust(playerPos.x, playerPos.y, playerPos.z);
     }
-  } else {
-    playerPos.y = THREE.MathUtils.lerp(playerPos.y, groundY, Math.min(1, dt * 14));
+
+    if (!isGrounded) {
+      playerVelY -= 19.5 * dt;
+      playerPos.y += playerVelY * dt;
+      if (playerPos.y <= groundY) {
+        playerPos.y = groundY;
+        playerVelY = 0;
+        isGrounded = true;
+        spawnDust(playerPos.x, playerPos.y, playerPos.z);
+      }
+    } else {
+      playerPos.y = THREE.MathUtils.lerp(playerPos.y, groundY, Math.min(1, dt * 14));
+    }
+
+    // Update character transform & procedural animation
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(Math.max(0, playerPos.y - groundY));
+    playerChar.updateAnimation(dt, speedRatio, isGrounded, playerVelY, false, 0);
   }
 
-  // Update character transform & procedural animation
-  playerChar.root.position.copy(playerPos);
-  playerChar.root.rotation.y = playerFacing;
-  playerChar.setShadowHeightOffset(Math.max(0, playerPos.y - groundY));
-  playerChar.updateAnimation(dt, speedRatio, isGrounded, playerVelY);
+  // Update all unmounted horses peacefully in the corral (or idle where parked)
+  for (let i = 0; i < horses.length; i++) {
+    const h = horses[i];
+    if (h === activeHorse && mountState !== 'foot') {
+      if (mountState === 'mounting' || mountState === 'dismounting') {
+        h.updateAnimation(dt, 0, true, 0, elapsed);
+      }
+      continue;
+    }
+    h.updateIdleAI(dt, elapsed, town.corralBounds, horses, town.getTerrainHeight);
+  }
+
+  // Update diegetic mount/dismount prompt
+  if (mountPromptEl) {
+    if (mountState === 'mounted' && activeHorse) {
+      mountPromptEl.innerHTML = `<kbd>E</kbd> Zosadnúť · ${activeHorse.name}`;
+      mountPromptEl.classList.remove('hidden');
+    } else if (mountState === 'foot') {
+      nearestHorse = findNearestMountableHorse(3.2);
+      if (nearestHorse) {
+        mountPromptEl.innerHTML = `<kbd>E</kbd> Nasadnúť · ${nearestHorse.name}`;
+        mountPromptEl.classList.remove('hidden');
+      } else {
+        mountPromptEl.classList.add('hidden');
+      }
+    } else {
+      mountPromptEl.classList.add('hidden');
+    }
+  }
 
   // Update living world (lantern flicker, swinging saloon doors, rolling tumbleweeds)
   town.update(dt, elapsed, playerPos);
@@ -469,9 +707,10 @@ function animate() {
   } else {
     const horizontalDist = Math.cos(camPitch) * camDist;
     const verticalOffset = Math.sin(camPitch) * camDist;
+    const camHeightOffset = mountState === 'mounted' || mountState === 'mounting' ? 1.15 : 1.7;
     desiredCamPos = new THREE.Vector3(
       playerPos.x + Math.sin(camYaw) * horizontalDist,
-      playerPos.y + 1.7 + verticalOffset,
+      playerPos.y + camHeightOffset + verticalOffset,
       playerPos.z + Math.cos(camYaw) * horizontalDist
     );
     // Keep camera above desert sand while letting player look up at rooftops/sky
@@ -481,9 +720,10 @@ function animate() {
     }
     const lookUpBoost = Math.max(0, -camPitch) * 6.5;
     const lookForward = Math.max(0, -camPitch) * 3.5;
+    const lookYOffset = mountState === 'mounted' || mountState === 'mounting' ? 0.95 : 1.55;
     desiredLookAt = new THREE.Vector3(
       playerPos.x - Math.sin(camYaw) * lookForward,
-      playerPos.y + 1.55 + lookUpBoost,
+      playerPos.y + lookYOffset + lookUpBoost,
       playerPos.z - Math.cos(camYaw) * lookForward
     );
   }
