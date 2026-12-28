@@ -8,7 +8,7 @@ import {
   createSkinPBR,
   createHairPBR,
   createEyeTexture,
-} from './textures.js?v=13';
+} from './textures.js?v=14';
 
 function makePBRMaterial(pbr, extra = {}) {
   return new THREE.MeshStandardMaterial({
@@ -896,38 +896,135 @@ export function createOldShatterhandCharacter() {
   // =========================================================
   let gaitPhase = 0;
   let idleTime = 0;
+  let wasGrounded = true;
+  let airTime = 0;
+  let lastAirVelY = 0;
+  let landingTimer = 0;
+  let landingStrength = 0;
 
   const lerp = THREE.MathUtils.lerp;
+  const clamp = THREE.MathUtils.clamp;
+  const smoothstep = (edge0, edge1, x) => {
+    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
 
-  function updateAnimation(dt, speedRatio, isGrounded) {
+  function updateAnimation(dt, speedRatio, isGrounded, velY = 0) {
     const k = Math.min(1, dt * 10);
+    const kFast = Math.min(1, dt * 16);
+
+    // Detect landing transition to trigger realistic shock-absorbing crouch
+    if (!wasGrounded && isGrounded) {
+      landingTimer = 0.34;
+      landingStrength = clamp(Math.abs(lastAirVelY) / 9.0, 0.35, 1.0);
+    }
+    wasGrounded = isGrounded;
 
     if (!isGrounded) {
-      // Dynamic mid-air jump pose with tucked legs and balancing arms
-      pelvis.position.y = lerp(pelvis.position.y, 0.99, k);
-      pelvis.rotation.z = lerp(pelvis.rotation.z, 0, k);
-      spine.rotation.x = lerp(spine.rotation.x, 0.16, k);
-      spine.rotation.y = lerp(spine.rotation.y, 0, k);
-      chest.rotation.x = lerp(chest.rotation.x, 0.08, k);
+      airTime += dt;
+      lastAirVelY = velY;
 
-      legL.hip.rotation.x = lerp(legL.hip.rotation.x, -0.58, k);
-      legL.knee.rotation.x = lerp(legL.knee.rotation.x, 0.82, k);
-      legL.ankle.rotation.x = lerp(legL.ankle.rotation.x, 0.25, k);
+      // Normalized vertical phase: +1 (strong ascent) -> 0 (apex) -> -1 (fast descent)
+      const vNorm = clamp(velY / 7.4, -1.2, 1.0);
+      const ascend = smoothstep(0.05, 0.78, vNorm);   // explosive takeoff
+      const descend = smoothstep(-0.05, -0.82, vNorm); // preparing to land
+      const apex = clamp(1 - ascend - descend, 0, 1);  // weightless tuck at top
 
-      legR.hip.rotation.x = lerp(legR.hip.rotation.x, 0.26, k);
-      legR.knee.rotation.x = lerp(legR.knee.rotation.x, 0.45, k);
-      legR.ankle.rotation.x = lerp(legR.ankle.rotation.x, 0.35, k);
+      // Slight lead/trail leg switch based on current gait phase for organic variety
+      const sideSign = Math.sin(gaitPhase) >= 0 ? 1 : -1;
 
-      armL.shoulder.rotation.x = lerp(armL.shoulder.rotation.x, -0.55, k);
-      armL.shoulder.rotation.z = lerp(armL.shoulder.rotation.z, 0.28, k);
-      armL.elbow.rotation.x = lerp(armL.elbow.rotation.x, -0.75, k);
+      // Spine & chest dynamics (extend on takeoff, tuck at apex, lean forward on landing prep)
+      const targetSpineX = ascend * -0.08 + apex * 0.14 + descend * 0.22;
+      const targetChestX = ascend * -0.06 + apex * 0.08 + descend * 0.1;
+      const targetPelvisY = 0.96 + ascend * 0.025 + apex * 0.04 - descend * 0.02;
 
-      armR.shoulder.rotation.x = lerp(armR.shoulder.rotation.x, 0.35, k);
-      armR.shoulder.rotation.z = lerp(armR.shoulder.rotation.z, -0.25, k);
-      armR.elbow.rotation.x = lerp(armR.elbow.rotation.x, -0.65, k);
+      pelvis.position.y = lerp(pelvis.position.y, targetPelvisY, kFast);
+      pelvis.rotation.z = lerp(pelvis.rotation.z, sideSign * apex * 0.04, k);
+      pelvis.rotation.y = lerp(pelvis.rotation.y, sideSign * 0.08 * (ascend + apex), k);
 
-      riflePivot.rotation.x = lerp(riflePivot.rotation.x, 0.18, k);
-      skirtPivot.rotation.x = lerp(skirtPivot.rotation.x, 0.12, k);
+      spine.rotation.x = lerp(spine.rotation.x, targetSpineX, kFast);
+      spine.rotation.y = lerp(spine.rotation.y, -sideSign * 0.08 * (ascend + apex), k);
+      chest.rotation.x = lerp(chest.rotation.x, targetChestX, kFast);
+      chest.rotation.y = lerp(chest.rotation.y, -sideSign * 0.06 * apex, k);
+
+      neck.rotation.x = lerp(neck.rotation.x, descend * -0.2 + ascend * 0.08, k);
+      head.rotation.x = lerp(head.rotation.x, apex * -0.1, k);
+
+      // Lead & trail legs across Takeoff -> Apex -> Descent
+      const leadHip = ascend * -0.62 + apex * -0.78 + descend * -0.28;
+      const leadKnee = ascend * 0.92 + apex * 1.18 + descend * 0.34;
+      const leadAnkle = ascend * 0.35 + apex * 0.22 + descend * -0.28;
+
+      const trailHip = ascend * 0.42 + apex * -0.34 + descend * -0.18;
+      const trailKnee = ascend * 0.22 + apex * 0.88 + descend * 0.26;
+      const trailAnkle = ascend * 0.55 + apex * 0.32 + descend * -0.22;
+
+      const leftIsLead = sideSign > 0;
+      legL.hip.rotation.x = lerp(legL.hip.rotation.x, leftIsLead ? leadHip : trailHip, kFast);
+      legL.knee.rotation.x = lerp(legL.knee.rotation.x, leftIsLead ? leadKnee : trailKnee, kFast);
+      legL.ankle.rotation.x = lerp(legL.ankle.rotation.x, leftIsLead ? leadAnkle : trailAnkle, kFast);
+
+      legR.hip.rotation.x = lerp(legR.hip.rotation.x, leftIsLead ? trailHip : leadHip, kFast);
+      legR.knee.rotation.x = lerp(legR.knee.rotation.x, leftIsLead ? trailKnee : leadKnee, kFast);
+      legR.ankle.rotation.x = lerp(legR.ankle.rotation.x, leftIsLead ? trailAnkle : leadAnkle, kFast);
+
+      // Arms drive up on takeoff, flare outward at apex for balance, pull slightly back on descent
+      const armDrive = ascend * -0.95 + apex * -0.42 + descend * 0.28;
+      const armFlare = ascend * 0.18 + apex * 0.46 + descend * 0.32;
+      const elbowBend = ascend * -1.05 + apex * -0.78 + descend * -0.52;
+
+      armL.shoulder.rotation.x = lerp(armL.shoulder.rotation.x, armDrive + (leftIsLead ? 0.18 : -0.22), kFast);
+      armL.shoulder.rotation.z = lerp(armL.shoulder.rotation.z, armFlare, kFast);
+      armL.elbow.rotation.x = lerp(armL.elbow.rotation.x, elbowBend, kFast);
+
+      armR.shoulder.rotation.x = lerp(armR.shoulder.rotation.x, armDrive + (leftIsLead ? -0.22 : 0.18), kFast);
+      armR.shoulder.rotation.z = lerp(armR.shoulder.rotation.z, -armFlare, kFast);
+      armR.elbow.rotation.x = lerp(armR.elbow.rotation.x, elbowBend, kFast);
+
+      // Secondary inertia on rifle, buckskin coat skirt, fringes & bandana
+      const floatLag = clamp(-velY * 0.032, -0.18, 0.28);
+      riflePivot.rotation.x = lerp(riflePivot.rotation.x, floatLag * 0.7 + ascend * -0.08, kFast);
+      skirtPivot.rotation.x = lerp(skirtPivot.rotation.x, floatLag * 1.15 + apex * 0.1, kFast);
+      skirtPivot.rotation.z = lerp(skirtPivot.rotation.z, -sideSign * apex * 0.06, k);
+      chestFringePivot.rotation.x = lerp(chestFringePivot.rotation.x, floatLag * 1.4 + 0.06, kFast);
+      bandanaTailPivot.rotation.x = lerp(bandanaTailPivot.rotation.x, floatLag * 1.6 + 0.12, kFast);
+      return;
+    }
+
+    airTime = 0;
+
+    // Realistic landing crouch absorption overlay (fades cleanly back into walk/run/idle)
+    if (landingTimer > 0) {
+      landingTimer = Math.max(0, landingTimer - dt);
+      const t = landingTimer / 0.34; // 1 -> 0
+      // Quick drop down, smooth athletic stand-up curve
+      const crouch = Math.sin(t * Math.PI) * (0.45 + 0.55 * t) * landingStrength;
+
+      pelvis.position.y = lerp(pelvis.position.y, 0.96 - crouch * 0.17, kFast);
+      spine.rotation.x = lerp(spine.rotation.x, crouch * 0.32, kFast);
+      chest.rotation.x = lerp(chest.rotation.x, crouch * 0.14, kFast);
+      neck.rotation.x = lerp(neck.rotation.x, -crouch * 0.22, kFast);
+
+      legL.hip.rotation.x = lerp(legL.hip.rotation.x, -crouch * 0.58, kFast);
+      legL.knee.rotation.x = lerp(legL.knee.rotation.x, crouch * 1.05, kFast);
+      legL.ankle.rotation.x = lerp(legL.ankle.rotation.x, -crouch * 0.42, kFast);
+
+      legR.hip.rotation.x = lerp(legR.hip.rotation.x, -crouch * 0.54, kFast);
+      legR.knee.rotation.x = lerp(legR.knee.rotation.x, crouch * 1.0, kFast);
+      legR.ankle.rotation.x = lerp(legR.ankle.rotation.x, -crouch * 0.4, kFast);
+
+      armL.shoulder.rotation.x = lerp(armL.shoulder.rotation.x, -crouch * 0.38, kFast);
+      armL.shoulder.rotation.z = lerp(armL.shoulder.rotation.z, 0.12 + crouch * 0.22, kFast);
+      armL.elbow.rotation.x = lerp(armL.elbow.rotation.x, -0.35 - crouch * 0.45, kFast);
+
+      armR.shoulder.rotation.x = lerp(armR.shoulder.rotation.x, -crouch * 0.38, kFast);
+      armR.shoulder.rotation.z = lerp(armR.shoulder.rotation.z, -0.12 - crouch * 0.22, kFast);
+      armR.elbow.rotation.x = lerp(armR.elbow.rotation.x, -0.35 - crouch * 0.45, kFast);
+
+      riflePivot.rotation.x = lerp(riflePivot.rotation.x, crouch * 0.16, kFast);
+      skirtPivot.rotation.x = lerp(skirtPivot.rotation.x, crouch * 0.24, kFast);
+      chestFringePivot.rotation.x = lerp(chestFringePivot.rotation.x, crouch * 0.28, kFast);
+      bandanaTailPivot.rotation.x = lerp(bandanaTailPivot.rotation.x, crouch * 0.32, kFast);
       return;
     }
 

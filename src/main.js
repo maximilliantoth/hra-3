@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createOldShatterhandCharacter } from './character.js?v=13';
-import { createWesternTown } from './town.js?v=13';
-import { setTextureAnisotropy } from './textures.js?v=13';
+import { createOldShatterhandCharacter } from './character.js?v=14';
+import { createWesternTown } from './town.js?v=14';
+import { setTextureAnisotropy } from './textures.js?v=14';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -430,7 +430,7 @@ function animate() {
   playerChar.root.position.copy(playerPos);
   playerChar.root.rotation.y = playerFacing;
   playerChar.setShadowHeightOffset(Math.max(0, playerPos.y - groundY));
-  playerChar.updateAnimation(dt, speedRatio, isGrounded);
+  playerChar.updateAnimation(dt, speedRatio, isGrounded, playerVelY);
 
   // Update living world (lantern flicker, swinging saloon doors, rolling tumbleweeds)
   town.update(dt, elapsed, playerPos);
