@@ -3107,7 +3107,7 @@ export function createWesternTown() {
   });
 
   // Village banner flagpole near the square corner
-  addFlagPole(westCx + 10.5, westCz - 10.5, 7.6, 2.3, 1.35, 0x3b7d4e, 815, 0.4);
+  addFlagPole(westCx + 10.5, westCz - 10.5, 7.6, 2.3, 1.35, '#3b7d4e', 815, 0.4);
 
   // Cozy wooden benches facing the square well
   [
