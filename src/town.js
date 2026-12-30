@@ -1450,7 +1450,7 @@ export function createWesternTown() {
     return mainHill + shoulderHill + northHill;
   }
 
-  // Wide flat western meadow plain for the large western village ("Západná Lúka")
+  // Wide flat western meadow plain for the large western village
   const WEST_VILLAGE_CENTER = { x: -705, z: 10 };
   const WEST_VILLAGE_Y = 7.2;
 
@@ -1545,7 +1545,7 @@ export function createWesternTown() {
 
     let h = duneH + meadowH + westHillH + mtnH;
 
-    // 3b. Flatten a broad, scenic meadow plain in the west for the large village ("Západná Lúka")
+    // 3b. Flatten a broad, scenic meadow plain in the west for the large village
     const westPlain = getWestPlainFactor(wx, wz);
     if (westPlain > 0.001) {
       h = THREE.MathUtils.lerp(h, WEST_VILLAGE_Y, westPlain);
@@ -2790,7 +2790,7 @@ export function createWesternTown() {
   });
 
   // =========================================================================
-  // --- LARGE WESTERN MEADOW VILLAGE: "Západná Lúka" (24 houses + square) ---
+  // --- LARGE WESTERN MEADOW VILLAGE (24 houses + square) ---
   // =========================================================================
   const westVillageGroup = new THREE.Group();
   group.add(westVillageGroup);
@@ -2864,7 +2864,6 @@ export function createWesternTown() {
       hasPorch = false,
       hasChimney = true,
       hasHay = false,
-      name = 'Chalupa',
     } = cfg;
 
     const g = new THREE.Group();
@@ -3021,9 +3020,8 @@ export function createWesternTown() {
       maxY: gy + h + roofH + 0.5,
     });
 
-    // Register on minimap & world map
+    // Register on minimap & world map (no name label)
     mapData.buildings.push({
-      name,
       x,
       z,
       w,
@@ -3032,43 +3030,43 @@ export function createWesternTown() {
     });
   }
 
-  // 24 distinct cottages, farmhouses & village landmarks arranged along the 4 streets
+  // 24 distinct cottages & farmhouses arranged along the 4 streets
   const westVillageHouses = [
     // Row 1: North side of North Lane (z = -54), facing South (rotY = 0) — 6 houses
-    { x: -768, z: -64, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true, hasHay: true, name: 'Chalupa na okraji' },
-    { x: -742, z: -64, w: 8.6, d: 7.0, h: 3.9, roofH: 2.5, rotY: 0, wallIdx: 2, roofIdx: 1, hasPorch: false, name: 'Záhradný domček' },
-    { x: -720, z: -64, w: 9.0, d: 7.2, h: 4.2, roofH: 2.8, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true, name: 'Pekáreň' },
-    { x: -690, z: -64, w: 9.4, d: 7.4, h: 4.3, roofH: 2.9, rotY: 0, wallIdx: 3, roofIdx: 0, hasPorch: true, name: 'Dom starostu' },
-    { x: -668, z: -64, w: 8.4, d: 6.8, h: 3.8, roofH: 2.4, rotY: 0, wallIdx: 4, roofIdx: 3, hasPorch: false, name: 'Drevárska chalupa' },
-    { x: -642, z: -64, w: 9.0, d: 7.2, h: 4.0, roofH: 2.6, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true, hasHay: true, name: 'Severný statok' },
+    { x: -768, z: -64, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true, hasHay: true },
+    { x: -742, z: -64, w: 8.6, d: 7.0, h: 3.9, roofH: 2.5, rotY: 0, wallIdx: 2, roofIdx: 1, hasPorch: false },
+    { x: -720, z: -64, w: 9.0, d: 7.2, h: 4.2, roofH: 2.8, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true },
+    { x: -690, z: -64, w: 9.4, d: 7.4, h: 4.3, roofH: 2.9, rotY: 0, wallIdx: 3, roofIdx: 0, hasPorch: true },
+    { x: -668, z: -64, w: 8.4, d: 6.8, h: 3.8, roofH: 2.4, rotY: 0, wallIdx: 4, roofIdx: 3, hasPorch: false },
+    { x: -642, z: -64, w: 9.0, d: 7.2, h: 4.0, roofH: 2.6, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true, hasHay: true },
 
     // Row 2: South side of North Lane (z = -48), facing North (rotY = Math.PI) — 4 houses
-    { x: -762, z: -31, w: 8.8, d: 7.0, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 1, roofIdx: 0, hasPorch: true, name: 'Krajčírsky dom' },
-    { x: -732, z: -31, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: false, name: 'U mlynára' },
-    { x: -678, z: -31, w: 8.8, d: 7.2, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: true, name: 'Bylinkárka' },
-    { x: -648, z: -31, w: 9.0, d: 7.0, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: false, name: 'Včelársky dom' },
+    { x: -762, z: -31, w: 8.8, d: 7.0, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 1, roofIdx: 0, hasPorch: true },
+    { x: -732, z: -31, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: false },
+    { x: -678, z: -31, w: 8.8, d: 7.2, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: true },
+    { x: -648, z: -31, w: 9.0, d: 7.0, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: false },
 
-    // Row 3: North side of Main EW Road (z = 10), facing South (rotY = 0) — 4 houses (including Inn!)
-    { x: -768, z: -8, w: 9.4, d: 7.6, h: 4.4, roofH: 2.8, rotY: 0, wallIdx: 4, roofIdx: 1, hasPorch: true, name: 'Stodola a dielňa' },
-    { x: -736, z: -8, w: 11.2, d: 8.4, h: 5.2, roofH: 3.1, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true, name: 'Hostinec u Lúky' },
-    { x: -674, z: -8, w: 10.6, d: 8.0, h: 4.9, roofH: 3.0, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true, name: 'Obecný dom' },
-    { x: -642, z: -8, w: 9.2, d: 7.4, h: 4.2, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 3, hasPorch: false, name: 'Stolárstvo' },
+    // Row 3: North side of Main EW Road (z = 10), facing South (rotY = 0) — 4 houses
+    { x: -768, z: -8, w: 9.4, d: 7.6, h: 4.4, roofH: 2.8, rotY: 0, wallIdx: 4, roofIdx: 1, hasPorch: true },
+    { x: -736, z: -8, w: 11.2, d: 8.4, h: 5.2, roofH: 3.1, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true },
+    { x: -674, z: -8, w: 10.6, d: 8.0, h: 4.9, roofH: 3.0, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true },
+    { x: -642, z: -8, w: 9.2, d: 7.4, h: 4.2, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 3, hasPorch: false },
 
-    // Row 4: South side of Main EW Road (z = 10), facing North (rotY = Math.PI) — 4 houses (including Smithy!)
-    { x: -768, z: 28, w: 9.0, d: 7.4, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: false, hasHay: true, name: 'Západný dom' },
-    { x: -736, z: 28, w: 10.4, d: 8.0, h: 4.6, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 2, hasPorch: true, name: 'Kováčska dielňa' },
-    { x: -674, z: 28, w: 10.2, d: 7.8, h: 4.8, roofH: 2.9, rotY: Math.PI, wallIdx: 0, roofIdx: 1, hasPorch: true, name: 'Obchod so zmiešaným tovarom' },
-    { x: -642, z: 28, w: 9.4, d: 7.4, h: 4.2, roofH: 2.7, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: false, name: 'Východný domček' },
+    // Row 4: South side of Main EW Road (z = 10), facing North (rotY = Math.PI) — 4 houses
+    { x: -768, z: 28, w: 9.0, d: 7.4, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: false, hasHay: true },
+    { x: -736, z: 28, w: 10.4, d: 8.0, h: 4.6, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 2, hasPorch: true },
+    { x: -674, z: 28, w: 10.2, d: 7.8, h: 4.8, roofH: 2.9, rotY: Math.PI, wallIdx: 0, roofIdx: 1, hasPorch: true },
+    { x: -642, z: 28, w: 9.4, d: 7.4, h: 4.2, roofH: 2.7, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: false },
 
     // Row 5: North side of South Lane (z = 68), facing South (rotY = 0) — 2 spacious houses
-    { x: -748, z: 51, w: 9.4, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true, name: 'Obuvníctvo' },
-    { x: -662, z: 51, w: 9.2, d: 7.2, h: 4.2, roofH: 2.6, rotY: 0, wallIdx: 2, roofIdx: 0, hasPorch: true, name: 'Škola na lúke' },
+    { x: -748, z: 51, w: 9.4, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true },
+    { x: -662, z: 51, w: 9.2, d: 7.2, h: 4.2, roofH: 2.6, rotY: 0, wallIdx: 2, roofIdx: 0, hasPorch: true },
 
     // Row 6: South side of South Lane (z = 68), facing North (rotY = Math.PI) — 4 farmhouses
-    { x: -766, z: 85, w: 9.6, d: 7.6, h: 4.2, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: true, hasHay: true, name: 'Južný statok' },
-    { x: -732, z: 85, w: 8.8, d: 7.0, h: 4.0, roofH: 2.5, rotY: Math.PI, wallIdx: 5, roofIdx: 3, hasPorch: false, name: 'Rybárska chalupa' },
-    { x: -678, z: 85, w: 9.0, d: 7.2, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: true, name: 'Dom pri lúke' },
-    { x: -644, z: 85, w: 9.6, d: 7.6, h: 4.3, roofH: 2.8, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: true, hasHay: true, name: 'Pastiersky dom' },
+    { x: -766, z: 85, w: 9.6, d: 7.6, h: 4.2, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: true, hasHay: true },
+    { x: -732, z: 85, w: 8.8, d: 7.0, h: 4.0, roofH: 2.5, rotY: Math.PI, wallIdx: 5, roofIdx: 3, hasPorch: false },
+    { x: -678, z: 85, w: 9.0, d: 7.2, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: true },
+    { x: -644, z: 85, w: 9.6, d: 7.6, h: 4.3, roofH: 2.8, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: true, hasHay: true },
   ];
   westVillageHouses.forEach(addMeadowHouse);
 
@@ -3135,15 +3133,6 @@ export function createWesternTown() {
       bench.add(leg);
     }
     westVillageGroup.add(bench);
-  });
-
-  // Register the western meadow village as a named map location
-  locations.push({
-    name: 'Západná Lúka',
-    type: 'town',
-    x: westCx,
-    z: westCz,
-    radius: 95,
   });
 
   // Water trough outside the Hotel / Saloon edge
