@@ -2847,7 +2847,7 @@ export function createWesternTown() {
     roughness: 0.28,
     metalness: 0.15,
   });
-  const hayMat = new THREE.MeshStandardMaterial({ color: 0xc8aa58, roughness: 0.96, metalness: 0.0 });
+  const cottageHayMat = new THREE.MeshStandardMaterial({ color: 0xc8aa58, roughness: 0.96, metalness: 0.0 });
 
   // Helper to build a varied pitched-roof meadow cottage/house
   function addMeadowHouse(cfg) {
@@ -2998,7 +2998,7 @@ export function createWesternTown() {
 
     // Optional hay bale beside outer farmhouses
     if (hasHay) {
-      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.25, 10), hayMat);
+      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.25, 10), cottageHayMat);
       bale.rotation.z = Math.PI / 2;
       bale.position.set(-(w * 0.5 + 1.35), 0.72, -d * 0.15);
       bale.castShadow = true;

@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
-import { createWesternTown } from './town.js?v=51';
+import { createWesternTown } from './town.js?v=52';
 import { setTextureAnisotropy } from './textures.js?v=37';
 import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
 import { createHDRISky } from './sky.js?v=4';
