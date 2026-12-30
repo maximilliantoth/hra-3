@@ -1454,6 +1454,55 @@ export function createWesternTown() {
   const WEST_VILLAGE_CENTER = { x: -705, z: 10 };
   const WEST_VILLAGE_Y = 7.2;
 
+  // Main dirt road connecting the desert town north exit through the canyon pass to the western meadow village
+  const DESERT_VILLAGE_ROAD_CURVE = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, -56),
+    new THREE.Vector3(0, 0, -110),
+    new THREE.Vector3(getValleyPassCenterX(-180), 0, -180),
+    new THREE.Vector3(getValleyPassCenterX(-260), 0, -260),
+    new THREE.Vector3(getValleyPassCenterX(-340), 0, -340),
+    new THREE.Vector3(getValleyPassCenterX(-420), 0, -420),
+    new THREE.Vector3(-24, 0, -495),
+    new THREE.Vector3(-135, 0, -550),
+    new THREE.Vector3(-265, 0, -555),
+    new THREE.Vector3(-375, 0, -500),
+    new THREE.Vector3(-425, 0, -385),
+    new THREE.Vector3(-418, 0, -245),
+    new THREE.Vector3(-435, 0, -105),
+    new THREE.Vector3(-475, 0, -20),
+    new THREE.Vector3(-535, 0, 10),
+    new THREE.Vector3(-618, 0, 10),
+  ]);
+  const VILLAGE_ROAD_SAMPLES = 220;
+  const villageRoadPts = [];
+  for (let i = 0; i <= VILLAGE_ROAD_SAMPLES; i++) {
+    const p = DESERT_VILLAGE_ROAD_CURVE.getPointAt(i / VILLAGE_ROAD_SAMPLES);
+    villageRoadPts.push([p.x, p.z]);
+  }
+  const VILLAGE_ROAD_HALF_W = 5.4;
+
+  function getVillageRoadInfo(wx, wz) {
+    // Fast bbox rejection
+    if (wx < -632 || wx > 34 || wz < -576 || wz > 28) {
+      return { roadNorm: 999, halfW: VILLAGE_ROAD_HALF_W };
+    }
+    let minNorm = 999;
+    for (let i = 0; i < villageRoadPts.length - 1; i++) {
+      const ax = villageRoadPts[i][0];
+      const az = villageRoadPts[i][1];
+      const bx = villageRoadPts[i + 1][0];
+      const bz = villageRoadPts[i + 1][1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const lenSq = dx * dx + dz * dz || 1;
+      const t = THREE.MathUtils.clamp(((wx - ax) * dx + (wz - az) * dz) / lenSq, 0, 1);
+      const d = Math.hypot(wx - (ax + dx * t), wz - (az + dz * t));
+      const n = d / VILLAGE_ROAD_HALF_W;
+      if (n < minNorm) minNorm = n;
+    }
+    return { roadNorm: minNorm, halfW: VILLAGE_ROAD_HALF_W };
+  }
+
   function getWestPlainFactor(wx, wz) {
     const dx = (wx - WEST_VILLAGE_CENTER.x) / 145;
     const dz = (wz - WEST_VILLAGE_CENTER.z) / 155;
@@ -1778,6 +1827,18 @@ export function createWesternTown() {
       wForest *= 1 - trailCut;
       tmpTerrainCol.lerp(colTrailEdge, edgeMix * 0.72);
       tmpTerrainCol.lerp(colTrailDirt, coreMix * 0.92);
+    }
+
+    // Main dirt road from the desert town through the northern valley pass to the western meadow village
+    const vRoadInfo = getVillageRoadInfo(vx, vz);
+    if (vRoadInfo.roadNorm < 1.6) {
+      const edgeMix = 1 - smoothstep(0.85, 1.55, vRoadInfo.roadNorm);
+      const coreMix = 1 - smoothstep(0.48, 0.96, vRoadInfo.roadNorm);
+      const roadCut = Math.max(edgeMix * 0.65, coreMix);
+      wGrass *= 1 - roadCut;
+      wForest *= 1 - roadCut;
+      tmpTerrainCol.lerp(colTrailEdge, edgeMix * 0.74);
+      tmpTerrainCol.lerp(colTrailDirt, coreMix * 0.94);
     }
 
     biomeWeights[i * 4] = wGrass;
@@ -2749,7 +2810,9 @@ export function createWesternTown() {
   const mapData = {
     worldLimit: 940,
     terrainSize: 2200,
-    trails: [],
+    trails: [
+      { points: villageRoadPts, width: VILLAGE_ROAD_HALF_W * 2 },
+    ],
     mesas: (mesaConfigs || []).map((m) => ({
       x: m.x,
       z: m.z,
@@ -2821,6 +2884,133 @@ export function createWesternTown() {
     westVillageGroup.add(m);
     mapData.mainRoads.push({ x: rd.x, z: rd.z, w: rd.w, d: rd.d });
   });
+
+  // Wooden plank bridge where the desert-to-village road crosses the west meadow brook (near z = 10)
+  {
+    const westBrook = streamPolylines[0];
+    let bx = -535;
+    let bestDz = Infinity;
+    for (let i = 0; i < westBrook.pts.length; i++) {
+      const dz = Math.abs(westBrook.pts[i][1] - 10);
+      if (dz < bestDz) {
+        bestDz = dz;
+        bx = westBrook.pts[i][0];
+      }
+    }
+    const bz = 10;
+    const bridgeHalfLen = 11.5; // spans the ~12.4m brook comfortably onto both banks
+    const bridgeHalfW = 4.6;
+    const eastBankY = sampleTerrainY(bx + bridgeHalfLen, bz);
+    const westBankY = sampleTerrainY(bx - bridgeHalfLen, bz);
+    const deckY = Math.max(eastBankY, westBankY, WATER_LEVEL + 1.8) + 0.28;
+
+    const bridgeGroup = new THREE.Group();
+    bridgeGroup.name = 'WestBrookBridge';
+    group.add(bridgeGroup);
+
+    const bridgeWoodMat = makePBRMaterial(createWoodPlankPBR('#6e4c30', 612, false, 3, 1), {
+      normalScale: new THREE.Vector2(0.95, 0.95),
+    });
+    const bridgePostMat = makePBRMaterial(createWoodPlankPBR('#523822', 625, false, 1, 2), {
+      normalScale: new THREE.Vector2(0.95, 0.95),
+    });
+
+    // Main wooden deck slab
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(bridgeHalfLen * 2, 0.32, bridgeHalfW * 2),
+      bridgeWoodMat
+    );
+    deck.position.set(bx, deckY - 0.16, bz);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    bridgeGroup.add(deck);
+
+    // Side approach ramps so horses & players step smoothly onto the bridge
+    const rampLen = 4.0;
+    [1, -1].forEach((dir) => {
+      const bankX = bx + dir * (bridgeHalfLen + rampLen * 0.5);
+      const bankY = sampleTerrainY(bx + dir * (bridgeHalfLen + rampLen), bz);
+      const dy = deckY - bankY;
+      const slopeLen = Math.hypot(rampLen, dy);
+      const ramp = new THREE.Mesh(
+        new THREE.BoxGeometry(slopeLen, 0.26, bridgeHalfW * 2),
+        bridgeWoodMat
+      );
+      ramp.position.set(bankX, (deckY + bankY) * 0.5 - 0.13, bz);
+      ramp.rotation.z = dir * Math.atan2(dy, rampLen) * -1;
+      ramp.castShadow = true;
+      ramp.receiveShadow = true;
+      bridgeGroup.add(ramp);
+    });
+
+    // Longitudinal timber stringers beneath the deck
+    [-bridgeHalfW + 0.6, 0, bridgeHalfW - 0.6].forEach((oz) => {
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(bridgeHalfLen * 2 + 0.8, 0.42, 0.38),
+        bridgePostMat
+      );
+      beam.position.set(bx, deckY - 0.52, bz + oz);
+      beam.castShadow = true;
+      beam.receiveShadow = true;
+      bridgeGroup.add(beam);
+    });
+
+    // Support pilings extending firmly down into the brook bed
+    const pileXs = [-8.5, -3.0, 3.0, 8.5];
+    const pileHeight = Math.max(4.5, deckY - (WATER_LEVEL - 2.5));
+    pileXs.forEach((ox) => {
+      [-bridgeHalfW + 0.55, bridgeHalfW - 0.55].forEach((oz) => {
+        const pile = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.28, pileHeight, 8),
+          bridgePostMat
+        );
+        pile.position.set(bx + ox, deckY - pileHeight * 0.5, bz + oz);
+        pile.castShadow = true;
+        bridgeGroup.add(pile);
+      });
+    });
+
+    // Side railing posts & top/mid rails
+    const postXs = [-11.0, -5.5, 0, 5.5, 11.0];
+    [-1, 1].forEach((side) => {
+      const rz = bz + side * (bridgeHalfW - 0.28);
+      postXs.forEach((ox) => {
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 1.15, 0.24),
+          bridgePostMat
+        );
+        post.position.set(bx + ox, deckY + 0.575, rz);
+        post.castShadow = true;
+        bridgeGroup.add(post);
+      });
+      [0.52, 1.02].forEach((ry) => {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(bridgeHalfLen * 2, 0.14, 0.14),
+          bridgeWoodMat
+        );
+        rail.position.set(bx, deckY + ry, rz);
+        rail.castShadow = true;
+        bridgeGroup.add(rail);
+      });
+      // Soft side guardrail colliders
+      colliders.push({
+        minX: bx - bridgeHalfLen,
+        maxX: bx + bridgeHalfLen,
+        minZ: rz - 0.2,
+        maxZ: rz + 0.2,
+        maxY: deckY + 1.4,
+      });
+    });
+
+    // Register bridge deck as walkable surface so players & horses cross above the water
+    walkables.push({
+      minX: bx - bridgeHalfLen - 1.5,
+      maxX: bx + bridgeHalfLen + 1.5,
+      minZ: bz - bridgeHalfW + 0.2,
+      maxZ: bz + bridgeHalfW - 0.2,
+      y: deckY,
+    });
+  }
 
   // Shared cottage materials (varied charming country palettes)
   const cottageWallMats = [
@@ -3684,6 +3874,7 @@ export function createWesternTown() {
     const stNorm = vz < 430 ? getStreamInfo(vx, vz).streamNorm : 99;
     if (stNorm < 1.25) continue;
     if (getSerpentineInfo(vx, vz).serpNorm < 1.45) continue;
+    if (getVillageRoadInfo(vx, vz).roadNorm < 1.35) continue;
     const vy = sampleTerrainY(vx, vz);
     if (vy > 30 || vy < WATER_LEVEL + 0.4) continue;
     const slopeEst = Math.hypot(
@@ -3769,6 +3960,7 @@ export function createWesternTown() {
     // Leave narrow northern pass & western serpentine switchbacks clear for riding
     if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 11) continue;
     if (getSerpentineInfo(vx, vz).serpNorm < 1.85) continue;
+    if (getVillageRoadInfo(vx, vz).roadNorm < 1.75) continue;
     if (isInWestVillageClearance(vx, vz, 18)) continue;
     if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.55) continue;
     // On the east side keep forests ultra dense; elsewhere keep organic groves with clearings
@@ -3851,6 +4043,7 @@ export function createWesternTown() {
     if (gFactor < 0.42) continue;
     if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 12) continue;
     if (getSerpentineInfo(vx, vz).serpNorm < 1.95) continue;
+    if (getVillageRoadInfo(vx, vz).roadNorm < 1.75) continue;
     if (isInWestVillageClearance(vx, vz, 14)) continue;
     if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.5) continue;
 
@@ -4031,6 +4224,7 @@ export function createWesternTown() {
       if (st.streamNorm < minStreamNorm) return null;
     }
     if (getSerpentineInfo(wx, wz).serpNorm < 1.45) return null;
+    if (getVillageRoadInfo(wx, wz).roadNorm < 1.35) return null;
     if (isOnWestVillageRoad(wx, wz, 2.5)) return null;
     const vy = sampleTerrainY(wx, wz);
     if (vy > maxElev || vy < WATER_LEVEL + 0.35) return null;
