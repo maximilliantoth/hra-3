@@ -1412,6 +1412,20 @@ export function createHorse(preset, x, z, rotY = 0) {
     seatBounceTimer = SEAT_BOUNCE_DURATION;
   }
 
+  function setSleepState(state) {
+    if (state === 'awake') {
+      sleepState = 'awake';
+      sleepBlend = 0.0;
+      wakeTimer = 0;
+      idleMode = 'stand';
+      idleModeTimer = 2.5;
+    } else if (state === 'sleeping') {
+      sleepState = 'sleeping';
+      sleepBlend = 1.0;
+      wakeTimer = 0;
+    }
+  }
+
   return {
     id: preset.id,
     name: preset.name,
@@ -1441,6 +1455,7 @@ export function createHorse(preset, x, z, rotY = 0) {
       return sleepBlend;
     },
     wakeUp,
+    setSleepState,
     triggerSeatBounce,
     updateAnimation,
     updateIdleAI,

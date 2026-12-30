@@ -6,10 +6,10 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createOldShatterhandCharacter } from './character.js?v=36';
 import { createWesternTown } from './town.js?v=52';
 import { setTextureAnisotropy } from './textures.js?v=37';
-import { createHorse, HORSE_PRESETS } from './horse.js?v=47';
+import { createHorse, HORSE_PRESETS } from './horse.js?v=48';
 import { createHDRISky } from './sky.js?v=4';
 import { createDustSystem } from './dust.js?v=1';
-import { createWorldMap } from './map.js?v=9';
+import { createWorldMap } from './map.js?v=10';
 
 // --- DOM Elements ---
 const canvas = document.getElementById('game-canvas');
@@ -479,11 +479,197 @@ function lerpAngle(a, b, t) {
   return a + diff * t;
 }
 
+// --- Persistence (Auto-Save & Restore across page refresh) ---
+const SAVE_STORAGE_KEY = 'zapadny-obzor-save-v1';
+const SAVE_INTERVAL_SEC = 0.5;
+const WORLD_SAVE_LIMIT = 940;
+let saveTimer = 0;
+
+function isFiniteNum(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function loadSavedState() {
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || data.version !== 1) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function saveGameState() {
+  try {
+    const isMounted = mountState === 'mounted' && !!activeHorse;
+    const payload = {
+      version: 1,
+      savedAt: Date.now(),
+      timeOfDay,
+      player: {
+        x: playerPos.x,
+        y: playerPos.y,
+        z: playerPos.z,
+        facing: playerFacing,
+      },
+      camera: {
+        yaw: camYaw,
+        pitch: camPitch,
+        distIndex: camDistIndex,
+        dist: camDist,
+      },
+      mount: {
+        state: isMounted ? 'mounted' : 'foot',
+        activeHorseId: isMounted ? activeHorse.id : null,
+      },
+      horses: horses.map((h) => ({
+        id: h.id,
+        x: h.root.position.x,
+        y: h.root.position.y,
+        z: h.root.position.z,
+        facing: h.facing,
+        hasLeftCorral: !!h.hasLeftCorral,
+        sleepState: h.isSleeping ? 'sleeping' : 'awake',
+      })),
+      waypoint: worldMap.getWaypoint(),
+    };
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function restoreSavedState() {
+  const saved = loadSavedState();
+  if (!saved) return;
+
+  if (isFiniteNum(saved.timeOfDay)) {
+    timeOfDay = ((saved.timeOfDay % 1) + 1) % 1;
+  }
+
+  if (saved.camera && typeof saved.camera === 'object') {
+    if (isFiniteNum(saved.camera.yaw)) camYaw = saved.camera.yaw;
+    if (isFiniteNum(saved.camera.pitch)) {
+      camPitch = THREE.MathUtils.clamp(saved.camera.pitch, -0.55, 1.15);
+    }
+    if (
+      isFiniteNum(saved.camera.distIndex) &&
+      saved.camera.distIndex >= 0 &&
+      saved.camera.distIndex < camDistances.length
+    ) {
+      camDistIndex = Math.floor(saved.camera.distIndex);
+    }
+    if (isFiniteNum(saved.camera.dist)) {
+      camDist = THREE.MathUtils.clamp(saved.camera.dist, 2.0, 12.0);
+    } else {
+      camDist = camDistances[camDistIndex];
+    }
+  }
+
+  if (Array.isArray(saved.horses)) {
+    for (let i = 0; i < saved.horses.length; i++) {
+      const sh = saved.horses[i];
+      if (!sh || typeof sh !== 'object') continue;
+      const horse = horses.find((h) => h.id === sh.id);
+      if (!horse) continue;
+      if (isFiniteNum(sh.x) && isFiniteNum(sh.z)) {
+        const hx = THREE.MathUtils.clamp(sh.x, -WORLD_SAVE_LIMIT, WORLD_SAVE_LIMIT);
+        const hz = THREE.MathUtils.clamp(sh.z, -WORLD_SAVE_LIMIT, WORLD_SAVE_LIMIT);
+        horse.root.position.set(hx, town.getTerrainHeight(hx, hz), hz);
+      }
+      if (isFiniteNum(sh.facing)) {
+        horse.facing = sh.facing;
+      }
+      if (typeof sh.hasLeftCorral === 'boolean') {
+        horse.hasLeftCorral = sh.hasLeftCorral;
+      }
+      if (sh.sleepState === 'awake' || sh.sleepState === 'sleeping') {
+        horse.setSleepState(sh.sleepState);
+      }
+    }
+  }
+
+  if (saved.waypoint !== undefined) {
+    worldMap.setWaypoint(saved.waypoint);
+  }
+
+  const savedHorse =
+    saved.mount && saved.mount.state === 'mounted' && saved.mount.activeHorseId
+      ? horses.find((h) => h.id === saved.mount.activeHorseId)
+      : null;
+
+  if (savedHorse) {
+    savedHorse.setSleepState('awake');
+    mountState = 'mounted';
+    activeHorse = savedHorse;
+    horseSpeed = 0;
+    horseVelY = 0;
+    horseGrounded = true;
+    savedHorse.getSeatWorldPosition(playerPos);
+    playerFacing = savedHorse.facing;
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(2.5);
+    playerChar.updateAnimation(0.016, 0, true, 0, true, 1);
+  } else if (saved.player && isFiniteNum(saved.player.x) && isFiniteNum(saved.player.z)) {
+    const px = THREE.MathUtils.clamp(saved.player.x, -WORLD_SAVE_LIMIT, WORLD_SAVE_LIMIT);
+    const pz = THREE.MathUtils.clamp(saved.player.z, -WORLD_SAVE_LIMIT, WORLD_SAVE_LIMIT);
+    playerPos.set(px, town.getTerrainHeight(px, pz), pz);
+    if (isFiniteNum(saved.player.facing)) {
+      playerFacing = saved.player.facing;
+    }
+    resolveCollisions(playerPos, 0.48);
+    playerPos.y = town.getTerrainHeight(playerPos.x, playerPos.z);
+    isGrounded = true;
+    playerVelY = 0;
+    playerChar.root.position.copy(playerPos);
+    playerChar.root.rotation.y = playerFacing;
+    playerChar.setShadowHeightOffset(0);
+  }
+}
+
+window.addEventListener('pagehide', saveGameState);
+window.addEventListener('beforeunload', saveGameState);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    saveGameState();
+  }
+});
+
 // --- Main Loop ---
 const clock = new THREE.Clock();
 let elapsed = 0;
 const smoothCamPos = new THREE.Vector3(0, 2.6, 15.2);
 const smoothLookAt = new THREE.Vector3(0, 1.8, 12);
+
+// Restore saved player progress & world positions before rendering first frame
+restoreSavedState();
+{
+  const horizontalDist = Math.cos(camPitch) * camDist;
+  const verticalOffset = Math.sin(camPitch) * camDist;
+  const camHeightOffset = mountState === 'mounted' ? 1.15 : 1.7;
+  smoothCamPos.set(
+    playerPos.x + Math.sin(camYaw) * horizontalDist,
+    playerPos.y + camHeightOffset + verticalOffset,
+    playerPos.z + Math.cos(camYaw) * horizontalDist
+  );
+  const camGround = town.getTerrainHeight(smoothCamPos.x, smoothCamPos.z);
+  if (smoothCamPos.y < camGround + 0.45) {
+    smoothCamPos.y = camGround + 0.45;
+  }
+  const lookUpBoost = Math.max(0, -camPitch) * 6.5;
+  const lookForward = Math.max(0, -camPitch) * 3.5;
+  const lookYOffset = mountState === 'mounted' ? 0.95 : 1.55;
+  smoothLookAt.set(
+    playerPos.x - Math.sin(camYaw) * lookForward,
+    playerPos.y + lookYOffset + lookUpBoost,
+    playerPos.z - Math.cos(camYaw) * lookForward
+  );
+  camera.position.copy(smoothCamPos);
+  camera.lookAt(smoothLookAt);
+}
 
 function animate() {
   requestAnimationFrame(animate);
@@ -648,6 +834,7 @@ function animate() {
       horseGrounded = true;
       activeHorse.triggerSeatBounce();
       dustSystem.spawnBurst(activeHorse.root.position.x, groundAtPlayer, activeHorse.root.position.z, 7, 1.6, 0.5, 0.95);
+      saveGameState();
     }
   } else if (mountState === 'dismounting' && activeHorse) {
     mountTimer += dt;
@@ -689,6 +876,7 @@ function animate() {
       activeHorse.triggerSeatBounce();
       dustSystem.spawnBurst(mountEndPos.x, mountEndPos.y, mountEndPos.z, 6, 1.4, 0.45, 0.85);
       activeHorse = null;
+      saveGameState();
     }
   } else if (mountState === 'mounted' && activeHorse) {
     const h = activeHorse;
@@ -981,6 +1169,13 @@ function animate() {
 
   // Update corner minimap & full-screen interactive world map
   worldMap.update(elapsed, playerPos, playerFacing, horses, activeHorse);
+
+  // Periodically auto-save progress & position
+  saveTimer += dt;
+  if (saveTimer >= SAVE_INTERVAL_SEC) {
+    saveTimer = 0;
+    saveGameState();
+  }
 
   composer.render();
 }

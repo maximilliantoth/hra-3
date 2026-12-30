@@ -680,11 +680,34 @@ export function createWorldMap({ mapData, locations, getTerrainHeight }) {
     drawPlayerArrow(fullCtx, pFull.x, pFull.y, playerFacing, 16);
   }
 
+  function getWaypoint() {
+    return waypoint ? { x: waypoint.x, z: waypoint.z, label: waypoint.label } : null;
+  }
+
+  function setWaypoint(wp) {
+    if (
+      wp &&
+      Number.isFinite(wp.x) &&
+      Number.isFinite(wp.z) &&
+      typeof wp.label === 'string'
+    ) {
+      waypoint = {
+        x: Math.max(-WORLD_RADIUS, Math.min(WORLD_RADIUS, wp.x)),
+        z: Math.max(-WORLD_RADIUS, Math.min(WORLD_RADIUS, wp.z)),
+        label: wp.label,
+      };
+    } else {
+      waypoint = null;
+    }
+  }
+
   return {
     update,
     toggle: toggleMap,
     open: openMap,
     close: closeMap,
     isOpen: () => isOpen,
+    getWaypoint,
+    setWaypoint,
   };
 }
