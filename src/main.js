@@ -75,7 +75,7 @@ composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
 // --- Day / Night Cycle Configuration ---
-const DAY_CYCLE_SECONDS = 1200; // Full 24h cycle in 20 minutes (10 min day + 10 min night)
+const DAY_CYCLE_SECONDS = 600; // Full 24h cycle in 10 minutes (5 min day + 5 min night)
 let timeOfDay = 0.68; // Start at warm golden afternoon (0.0=midnight, 0.25=sunrise, 0.5=noon, 0.75=sunset)
 
 const CYCLE_KEYS = [
