@@ -1260,40 +1260,108 @@ export function createWesternTown() {
     return THREE.MathUtils.clamp(base + edgeNoise * base * 0.85, 0, 1);
   }
 
-  // 3 small meandering brooks winding across the green plain from the gray mountains into the big border river
-  function evalStreamPoint(streamDef, t) {
-    const x = THREE.MathUtils.lerp(streamDef.x0, streamDef.x1, t) +
-      Math.sin(t * Math.PI * streamDef.freq + streamDef.phase) * streamDef.ampX +
-      Math.sin(t * Math.PI * 2.0) * (streamDef.bowX || 0);
-    const z = THREE.MathUtils.lerp(streamDef.z0, streamDef.z1, t) +
-      Math.cos(t * Math.PI * streamDef.freq + streamDef.phase) * streamDef.ampZ +
-      Math.sin(t * Math.PI) * (streamDef.bowZ || 0);
-    return { x, z };
-  }
-
+  // 3 small meandering brooks winding across the green plain outside the mountain ring into the big border river
   const STREAM_DEFS = [
-    { x0: -210, z0: -435, x1: -535, z1: 375, ampX: 48, ampZ: 18, bowX: -120, bowZ: 0, freq: 3.4, phase: 0.4, halfW: 6.5 },
-    { x0: 145, z0: -440, x1: 540, z1: 390, ampX: 44, ampZ: 20, bowX: 115, bowZ: 0, freq: 3.1, phase: 1.7, halfW: 6.2 },
-    { x0: -40, z0: -490, x1: -10, z1: -870, ampX: 62, ampZ: 12, bowX: 90, bowZ: 0, freq: 2.8, phase: 0.9, halfW: 5.5 },
+    {
+      // West meadow brook (cleanly outside mountain ring, flows south into the western river arm)
+      pts: [
+        [-220, -490],
+        [-340, -455],
+        [-445, -365],
+        [-495, -230],
+        [-525, -75],
+        [-545, 95],
+        [-580, 245],
+        [-615, 390],
+      ],
+      halfW: 6.2,
+    },
+    {
+      // East forest brook (cleanly outside mountain ring, flows south into the eastern river arm)
+      pts: [
+        [195, -495],
+        [345, -440],
+        [470, -320],
+        [540, -155],
+        [555, 25],
+        [545, 200],
+        [535, 325],
+        [520, 415],
+      ],
+      halfW: 6.0,
+    },
+    {
+      // North valley brook (winding gently northward across the northern green plain)
+      pts: [
+        [-35, -495],
+        [25, -565],
+        [-5, -645],
+        [-55, -725],
+        [-40, -805],
+        [-15, -885],
+      ],
+      halfW: 5.4,
+    },
   ];
 
-  // Pre-sample polylines for fast distance & carving queries
-  const STREAM_SAMPLES = 56;
+  // Pre-sample dense polylines + bounding boxes for fast distance, carving & ribbon queries
+  const STREAM_SAMPLES = 120;
   const streamPolylines = STREAM_DEFS.map((def) => {
+    const curve = new THREE.CatmullRomCurve3(
+      def.pts.map(([x, z]) => new THREE.Vector3(x, 0, z))
+    );
     const pts = [];
+    const normals = [];
+    const arcLens = [0];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
     for (let i = 0; i <= STREAM_SAMPLES; i++) {
-      const p = evalStreamPoint(def, i / STREAM_SAMPLES);
+      const p = curve.getPointAt(i / STREAM_SAMPLES);
       pts.push([p.x, p.z]);
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+      if (i > 0) {
+        arcLens.push(arcLens[i - 1] + Math.hypot(p.x - pts[i - 1][0], p.z - pts[i - 1][1]));
+      }
     }
-    return { def, pts };
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      let tx = next[0] - prev[0];
+      let tz = next[1] - prev[1];
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+      normals.push([-tz, tx]);
+    }
+    const pad = def.halfW * 3.0;
+    return {
+      def,
+      pts,
+      normals,
+      arcLens,
+      waterYs: new Array(pts.length).fill(WATER_LEVEL),
+      minX: minX - pad,
+      maxX: maxX + pad,
+      minZ: minZ - pad,
+      maxZ: maxZ + pad,
+    };
   });
 
   function getStreamInfo(wx, wz) {
     let minNorm = 999;
     let bestHalfW = 6;
+    let bestWaterY = WATER_LEVEL;
     for (let s = 0; s < streamPolylines.length; s++) {
-      const { def, pts } = streamPolylines[s];
-      // Fast bbox skip
+      const stPoly = streamPolylines[s];
+      if (wx < stPoly.minX || wx > stPoly.maxX || wz < stPoly.minZ || wz > stPoly.maxZ) {
+        continue;
+      }
+      const { def, pts, waterYs } = stPoly;
       for (let i = 0; i < pts.length - 1; i++) {
         const ax = pts[i][0];
         const az = pts[i][1];
@@ -1310,10 +1378,11 @@ export function createWesternTown() {
         if (n < minNorm) {
           minNorm = n;
           bestHalfW = def.halfW;
+          bestWaterY = THREE.MathUtils.lerp(waterYs[i], waterYs[i + 1], t);
         }
       }
     }
-    return { streamNorm: minNorm, halfW: bestHalfW };
+    return { streamNorm: minNorm, halfW: bestHalfW, waterY: bestWaterY };
   }
 
   // Eastern dense forest biome factor (on the green plain east of center, north of river)
@@ -1453,17 +1522,73 @@ export function createWesternTown() {
     return h;
   }
 
+  // Precompute smoothed stream water elevations sitting cleanly below the lowest local bank
+  // and merging seamlessly into WATER_LEVEL where each brook meets the big border river.
+  streamPolylines.forEach((stPoly) => {
+    const { def, pts, normals } = stPoly;
+    const n = pts.length;
+    const rawBankMin = new Array(n);
+    const sampleOffset = def.halfW * 1.15;
+
+    for (let i = 0; i < n; i++) {
+      const [px, pz] = pts[i];
+      const [nx, nz] = normals[i];
+      const hC = sampleTerrainBaseY(px, pz);
+      const hL = sampleTerrainBaseY(px - nx * sampleOffset, pz - nz * sampleOffset);
+      const hR = sampleTerrainBaseY(px + nx * sampleOffset, pz + nz * sampleOffset);
+      rawBankMin[i] = Math.min(hC, hL, hR);
+    }
+
+    // Smooth along the polyline (3 light moving-average passes) so the stream glides naturally
+    let smoothed = rawBankMin.slice();
+    for (let pass = 0; pass < 3; pass++) {
+      const nextArr = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let sum = 0;
+        let cnt = 0;
+        for (let k = -3; k <= 3; k++) {
+          const j = Math.max(0, Math.min(n - 1, i + k));
+          sum += smoothed[j];
+          cnt++;
+        }
+        nextArr[i] = sum / cnt;
+      }
+      smoothed = nextArr;
+    }
+
+    for (let i = 0; i < n; i++) {
+      const [px, pz] = pts[i];
+      const river = getRiverDistInfo(px, pz);
+      // Sit cleanly below both the smoothed profile and the exact local low bank
+      // so the water never floats above the ground on either side
+      const refY = Math.min(smoothed[i], rawBankMin[i]);
+      const targetWater = Math.max(WATER_LEVEL + 0.04, refY - 0.62);
+      // Gently taper to WATER_LEVEL right as the brook enters the big border river
+      const mouthBlend = smoothstep(1.85, 0.95, river.waterNorm);
+      stPoly.waterYs[i] = THREE.MathUtils.lerp(targetWater, WATER_LEVEL, mouthBlend);
+    }
+  });
+
   function sampleTerrainY(wx, wz) {
     let h = sampleTerrainBaseY(wx, wz);
 
-    // 5. Gently carve shallow stream beds across the green plain (above the big river bed)
-    if (wz < 430) {
+    // 5. Carve recessed stream beds cleanly below each stream's waterY across the green plain
+    if (wz < 440) {
       const river = getRiverDistInfo(wx, wz);
-      if (river.isNorthOfRiver && river.waterNorm > 1.05) {
+      if (river.isNorthOfRiver && river.waterNorm > 0.95) {
         const st = getStreamInfo(wx, wz);
-        if (st.streamNorm < 2.2) {
-          const carve = 1 - smoothstep(0.45, 2.0, st.streamNorm);
-          h -= carve * carve * 1.55;
+        if (st.streamNorm < 2.6) {
+          const targetBedY = st.waterY - 1.15;
+          const carve = 1 - smoothstep(0.62, 2.5, st.streamNorm);
+          // Smoothly blend down to the recessed bed so banks always wrap higher than the water surface
+          if (h > targetBedY) {
+            h = THREE.MathUtils.lerp(h, targetBedY, carve);
+          }
+          // Protect the mouth area from carving deeper than the big river bed
+          if (river.waterNorm < 1.35) {
+            const safeBlend = smoothstep(1.35, 0.95, river.waterNorm);
+            h = THREE.MathUtils.lerp(h, Math.min(h, WATER_LEVEL - 0.5), safeBlend * 0.5);
+          }
         }
       }
     }
@@ -1762,30 +1887,23 @@ export function createWesternTown() {
 
   // Shallow meandering water ribbons for the 3 small green-plain streams (1 merged draw call)
   const streamRibbonParts = [];
-  streamPolylines.forEach(({ def, pts }) => {
+  streamPolylines.forEach(({ def, pts, normals: polyNormals, arcLens, waterYs }) => {
     const positions = [];
     const indices = [];
     const normals = [];
+    const uvs = [];
     const halfSpan = def.halfW * 1.18;
     let validCount = 0;
     for (let i = 0; i < pts.length; i++) {
       const [px, pz] = pts[i];
-      const prev = pts[Math.max(0, i - 1)];
-      const next = pts[Math.min(pts.length - 1, i + 1)];
-      let tx = next[0] - prev[0];
-      let tz = next[1] - prev[1];
-      const tLen = Math.hypot(tx, tz) || 1;
-      tx /= tLen;
-      tz /= tLen;
-      const nx = -tz;
-      const nz = tx;
-
-      const baseH = sampleTerrainBaseY(px, pz);
-      const waterY = Math.max(WATER_LEVEL + 0.05, baseH - 0.55);
+      const [nx, nz] = polyNormals[i];
+      const waterY = waterYs[i];
+      const vCoord = arcLens[i] * 0.055;
 
       positions.push(px - nx * halfSpan, waterY, pz - nz * halfSpan);
       positions.push(px + nx * halfSpan, waterY, pz + nz * halfSpan);
       normals.push(0, 1, 0, 0, 1, 0);
+      uvs.push(0, vCoord, 1, vCoord);
 
       if (i > 0) {
         const a = (validCount - 1) * 2;
@@ -1799,6 +1917,7 @@ export function createWesternTown() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     g.setIndex(indices);
     streamRibbonParts.push(g.toNonIndexed());
     g.dispose();
