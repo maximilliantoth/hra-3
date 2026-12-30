@@ -1450,6 +1450,39 @@ export function createWesternTown() {
     return mainHill + shoulderHill + northHill;
   }
 
+  // Wide flat western meadow plain for the large western village ("Západná Lúka")
+  const WEST_VILLAGE_CENTER = { x: -705, z: 10 };
+  const WEST_VILLAGE_Y = 7.2;
+
+  function getWestPlainFactor(wx, wz) {
+    const dx = (wx - WEST_VILLAGE_CENTER.x) / 145;
+    const dz = (wz - WEST_VILLAGE_CENTER.z) / 155;
+    const d = Math.hypot(dx, dz);
+    // Completely flat core inside d <= 0.85, tapering softly into rolling meadows by d = 1.65
+    return 1 - smoothstep(0.85, 1.65, d);
+  }
+
+  function isInWestVillageClearance(wx, wz, pad = 0) {
+    const dx = Math.abs(wx - WEST_VILLAGE_CENTER.x);
+    const dz = Math.abs(wz - WEST_VILLAGE_CENTER.z);
+    // Keep the village core + outer meadow collar clear of dense trees & rocks
+    return dx < 106 + pad && dz < 114 + pad;
+  }
+
+  function isOnWestVillageRoad(wx, wz, pad = 0) {
+    const cx = WEST_VILLAGE_CENTER.x;
+    const cz = WEST_VILLAGE_CENTER.z;
+    // Main EW road (z = 10)
+    if (Math.abs(wx - cx) < 92 + pad && Math.abs(wz - cz) < 5.5 + pad) return true;
+    // Main NS road (x = -705)
+    if (Math.abs(wz - cz) < 98 + pad && Math.abs(wx - cx) < 5.5 + pad) return true;
+    // North lane (z = -48) & South lane (z = 68)
+    if (Math.abs(wx - cx) < 84 + pad && (Math.abs(wz - (cz - 58)) < 4.2 + pad || Math.abs(wz - (cz + 58)) < 4.2 + pad)) return true;
+    // Central square (28x28)
+    if (Math.abs(wx - cx) < 15.5 + pad && Math.abs(wz - cz) < 15.5 + pad) return true;
+    return false;
+  }
+
   function sampleTerrainBaseY(wx, wz) {
     const r = Math.hypot(wx, wz);
     const ang = Math.atan2(wz, wx);
@@ -1511,6 +1544,12 @@ export function createWesternTown() {
     }
 
     let h = duneH + meadowH + westHillH + mtnH;
+
+    // 3b. Flatten a broad, scenic meadow plain in the west for the large village ("Západná Lúka")
+    const westPlain = getWestPlainFactor(wx, wz);
+    if (westPlain > 0.001) {
+      h = THREE.MathUtils.lerp(h, WEST_VILLAGE_Y, westPlain);
+    }
 
     // 4. Carve the big border river & large southern lake cleanly below WATER_LEVEL
     if (riverForHills.waterNorm < 1.85) {
@@ -2750,6 +2789,363 @@ export function createWesternTown() {
     isChurch: true,
   });
 
+  // =========================================================================
+  // --- LARGE WESTERN MEADOW VILLAGE: "Západná Lúka" (24 houses + square) ---
+  // =========================================================================
+  const westVillageGroup = new THREE.Group();
+  group.add(westVillageGroup);
+
+  const westCx = WEST_VILLAGE_CENTER.x;
+  const westCz = WEST_VILLAGE_CENTER.z;
+  const westY = WEST_VILLAGE_Y;
+
+  // Village dirt/gravel streets & central square (raised 0.04m cleanly above flat meadow plain)
+  const westRoadMat = makePBRMaterial(roadPBR, {
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    color: 0xdcc7a4,
+  });
+  const westRoadDefs = [
+    { x: westCx, z: westCz, w: 176, d: 9.6 },          // Main E-W street
+    { x: westCx, z: westCz, w: 9.6, d: 186 },          // Main N-S street
+    { x: westCx, z: westCz - 58, w: 162, d: 7.0 },     // North lane
+    { x: westCx, z: westCz + 58, w: 162, d: 7.0 },     // South lane
+    { x: westCx, z: westCz, w: 28, d: 28 },            // Central square
+  ];
+  westRoadDefs.forEach((rd) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(rd.w, rd.d), westRoadMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(rd.x, westY + 0.04, rd.z);
+    m.receiveShadow = true;
+    westVillageGroup.add(m);
+    mapData.mainRoads.push({ x: rd.x, z: rd.z, w: rd.w, d: rd.d });
+  });
+
+  // Shared cottage materials (varied charming country palettes)
+  const cottageWallMats = [
+    new THREE.MeshStandardMaterial({ color: 0xeae0cc, roughness: 0.88, metalness: 0.02 }), // warm cream plaster
+    new THREE.MeshStandardMaterial({ color: 0xc8a982, roughness: 0.90, metalness: 0.02 }), // honey timber
+    new THREE.MeshStandardMaterial({ color: 0xd5dfc9, roughness: 0.88, metalness: 0.02 }), // soft sage plaster
+    new THREE.MeshStandardMaterial({ color: 0xdcc2a8, roughness: 0.90, metalness: 0.02 }), // warm sand stucco
+    new THREE.MeshStandardMaterial({ color: 0xb99672, roughness: 0.92, metalness: 0.02 }), // aged oak cabin
+    new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.88, metalness: 0.02 }), // pale slate-blue
+  ];
+  const cottageRoofMats = [
+    new THREE.MeshStandardMaterial({ color: 0x8b4632, roughness: 0.86, metalness: 0.04 }), // terracotta tile
+    new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.92, metalness: 0.02 }), // cedar shingle
+    new THREE.MeshStandardMaterial({ color: 0x454f52, roughness: 0.84, metalness: 0.08 }), // dark slate
+    new THREE.MeshStandardMaterial({ color: 0x6e4b36, roughness: 0.90, metalness: 0.03 }), // warm brown shingle
+  ];
+  const cottageStoneMat = new THREE.MeshStandardMaterial({ color: 0x7c7972, roughness: 0.95, metalness: 0.02 });
+  const cottageTrimMat = new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 0.88, metalness: 0.02 });
+  const cottageDoorMat = new THREE.MeshStandardMaterial({ color: 0x4b3220, roughness: 0.86, metalness: 0.04 });
+  const cottageWinMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4d5a,
+    emissive: 0xd9a85b,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+    metalness: 0.15,
+  });
+  const hayMat = new THREE.MeshStandardMaterial({ color: 0xc8aa58, roughness: 0.96, metalness: 0.0 });
+
+  // Helper to build a varied pitched-roof meadow cottage/house
+  function addMeadowHouse(cfg) {
+    const {
+      x,
+      z,
+      w,
+      d,
+      h,
+      roofH,
+      rotY = 0,
+      wallIdx = 0,
+      roofIdx = 0,
+      hasPorch = false,
+      hasChimney = true,
+      hasHay = false,
+      name = 'Chalupa',
+    } = cfg;
+
+    const g = new THREE.Group();
+    const gy = sampleTerrainY(x, z);
+    g.position.set(x, gy, z);
+    g.rotation.y = rotY;
+
+    const wallMat = cottageWallMats[wallIdx % cottageWallMats.length];
+    const roofMat = cottageRoofMats[roofIdx % cottageRoofMats.length];
+
+    // Stone foundation plinth (sinks 0.45m below ground so no floating corners on gentle slopes)
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.9, d + 0.35), cottageStoneMat);
+    plinth.position.y = 0.05;
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    g.add(plinth);
+
+    // Main wall body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+    body.position.y = 0.45 + h * 0.5;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+
+    // Corner timber beams for cozy rustic detail
+    const beamGeo = new THREE.BoxGeometry(0.24, h + 0.04, 0.24);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const beam = new THREE.Mesh(beamGeo, cottageTrimMat);
+        beam.position.set(sx * (w * 0.5 - 0.08), 0.45 + h * 0.5, sz * (d * 0.5 - 0.08));
+        g.add(beam);
+      }
+    }
+
+    // Pitched gable roof using extruded triangle shape along X axis
+    const overhangX = 0.55;
+    const overhangZ = 0.65;
+    const roofShape = new THREE.Shape();
+    roofShape.moveTo(-(d * 0.5 + overhangZ), 0);
+    roofShape.lineTo(0, roofH);
+    roofShape.lineTo(d * 0.5 + overhangZ, 0);
+    roofShape.closePath();
+
+    const roofGeo = new THREE.ExtrudeGeometry(roofShape, {
+      depth: w + overhangX * 2,
+      bevelEnabled: false,
+    });
+    roofGeo.rotateY(Math.PI / 2);
+    roofGeo.translate(-(w * 0.5 + overhangX), 0.45 + h - 0.05, 0);
+    const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+    roofMesh.castShadow = true;
+    roofMesh.receiveShadow = true;
+    g.add(roofMesh);
+
+    // Front gable triangle infill so side walls close cleanly up to the ridge
+    const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(w + overhangX * 2 + 0.08, 0.22, 0.28), cottageTrimMat);
+    ridgeCap.position.set(0, 0.45 + h + roofH - 0.05, 0);
+    g.add(ridgeCap);
+
+    // Door (on +Z local face)
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.25, 0.16), cottageDoorMat);
+    door.position.set(0, 0.45 + 1.125, d * 0.5 + 0.02);
+    g.add(door);
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.38, 2.4, 0.1), cottageTrimMat);
+    doorFrame.position.set(0, 0.45 + 1.2, d * 0.5 + 0.01);
+    g.add(doorFrame);
+
+    // Windows (front, back, and sides)
+    const winW = 1.05;
+    const winH = 1.15;
+    const winY = 0.45 + Math.min(h * 0.55, 2.15);
+    const frontOffsets = w >= 8.4 ? [-w * 0.30, w * 0.30] : [-w * 0.28, w * 0.28];
+    frontOffsets.forEach((wx) => {
+      const wf = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.18, winH + 0.18, 0.08), cottageTrimMat);
+      wf.position.set(wx, winY, d * 0.5 + 0.02);
+      g.add(wf);
+      const wg = new THREE.Mesh(new THREE.BoxGeometry(winW, winH, 0.12), cottageWinMat);
+      wg.position.set(wx, winY, d * 0.5 + 0.03);
+      g.add(wg);
+
+      // Rear window
+      const wb = wf.clone();
+      wb.position.z = -(d * 0.5 + 0.02);
+      g.add(wb);
+      const wbg = wg.clone();
+      wbg.position.z = -(d * 0.5 + 0.03);
+      g.add(wbg);
+    });
+    // Side windows
+    for (const sx of [-1, 1]) {
+      const swf = new THREE.Mesh(new THREE.BoxGeometry(0.08, winH + 0.18, winW + 0.18), cottageTrimMat);
+      swf.position.set(sx * (w * 0.5 + 0.02), winY, 0);
+      g.add(swf);
+      const swg = new THREE.Mesh(new THREE.BoxGeometry(0.12, winH, winW), cottageWinMat);
+      swg.position.set(sx * (w * 0.5 + 0.03), winY, 0);
+      g.add(swg);
+    }
+
+    // Optional covered front porch
+    if (hasPorch) {
+      const porchD = 2.0;
+      const porchW = w * 0.84;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.28, porchD), cottageTrimMat);
+      deck.position.set(0, 0.34, d * 0.5 + porchD * 0.5);
+      deck.receiveShadow = true;
+      g.add(deck);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(porchW + 0.4, 0.18, porchD + 0.3), roofMat);
+      awning.position.set(0, 0.45 + Math.min(h - 0.55, 2.85), d * 0.5 + porchD * 0.5);
+      awning.rotation.x = 0.18;
+      awning.castShadow = true;
+      g.add(awning);
+      const postH = Math.min(h - 0.65, 2.7);
+      for (const px of [-porchW * 0.45, 0, porchW * 0.45]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, postH, 0.18), cottageTrimMat);
+        post.position.set(px, 0.45 + postH * 0.5, d * 0.5 + porchD - 0.18);
+        post.castShadow = true;
+        g.add(post);
+      }
+    }
+
+    // Stone chimney
+    if (hasChimney) {
+      const chimH = h + roofH + 0.8;
+      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.85, chimH, 0.85), cottageStoneMat);
+      chim.position.set(w * 0.28, 0.45 + chimH * 0.5 - 0.3, -d * 0.18);
+      chim.castShadow = true;
+      g.add(chim);
+      const chimCap = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.22, 1.12), cottageStoneMat);
+      chimCap.position.set(w * 0.28, 0.45 + chimH - 0.22, -d * 0.18);
+      g.add(chimCap);
+    }
+
+    // Optional hay bale beside outer farmhouses
+    if (hasHay) {
+      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.25, 10), hayMat);
+      bale.rotation.z = Math.PI / 2;
+      bale.position.set(-(w * 0.5 + 1.35), 0.72, -d * 0.15);
+      bale.castShadow = true;
+      bale.receiveShadow = true;
+      g.add(bale);
+    }
+
+    westVillageGroup.add(g);
+
+    // Axis-aligned collider (all cottages use 0 or Math.PI rotation so W/D align cleanly)
+    const porchExtra = hasPorch ? 1.8 : 0;
+    const zMinOff = rotY === 0 ? -d * 0.5 - 0.2 : -d * 0.5 - porchExtra - 0.2;
+    const zMaxOff = rotY === 0 ? d * 0.5 + porchExtra + 0.2 : d * 0.5 + 0.2;
+    colliders.push({
+      minX: x - w * 0.5 - 0.25,
+      maxX: x + w * 0.5 + 0.25,
+      minZ: z + zMinOff,
+      maxZ: z + zMaxOff,
+      maxY: gy + h + roofH + 0.5,
+    });
+
+    // Register on minimap & world map
+    mapData.buildings.push({
+      name,
+      x,
+      z,
+      w,
+      d,
+      rotY,
+    });
+  }
+
+  // 24 distinct cottages, farmhouses & village landmarks arranged along the 4 streets
+  const westVillageHouses = [
+    // Row 1: North side of North Lane (z = -54), facing South (rotY = 0) — 6 houses
+    { x: -768, z: -64, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true, hasHay: true, name: 'Chalupa na okraji' },
+    { x: -742, z: -64, w: 8.6, d: 7.0, h: 3.9, roofH: 2.5, rotY: 0, wallIdx: 2, roofIdx: 1, hasPorch: false, name: 'Záhradný domček' },
+    { x: -720, z: -64, w: 9.0, d: 7.2, h: 4.2, roofH: 2.8, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true, name: 'Pekáreň' },
+    { x: -690, z: -64, w: 9.4, d: 7.4, h: 4.3, roofH: 2.9, rotY: 0, wallIdx: 3, roofIdx: 0, hasPorch: true, name: 'Dom starostu' },
+    { x: -668, z: -64, w: 8.4, d: 6.8, h: 3.8, roofH: 2.4, rotY: 0, wallIdx: 4, roofIdx: 3, hasPorch: false, name: 'Drevárska chalupa' },
+    { x: -642, z: -64, w: 9.0, d: 7.2, h: 4.0, roofH: 2.6, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true, hasHay: true, name: 'Severný statok' },
+
+    // Row 2: South side of North Lane (z = -48), facing North (rotY = Math.PI) — 4 houses
+    { x: -762, z: -31, w: 8.8, d: 7.0, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 1, roofIdx: 0, hasPorch: true, name: 'Krajčírsky dom' },
+    { x: -732, z: -31, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: false, name: 'U mlynára' },
+    { x: -678, z: -31, w: 8.8, d: 7.2, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: true, name: 'Bylinkárka' },
+    { x: -648, z: -31, w: 9.0, d: 7.0, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: false, name: 'Včelársky dom' },
+
+    // Row 3: North side of Main EW Road (z = 10), facing South (rotY = 0) — 4 houses (including Inn!)
+    { x: -768, z: -8, w: 9.4, d: 7.6, h: 4.4, roofH: 2.8, rotY: 0, wallIdx: 4, roofIdx: 1, hasPorch: true, name: 'Stodola a dielňa' },
+    { x: -736, z: -8, w: 11.2, d: 8.4, h: 5.2, roofH: 3.1, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true, name: 'Hostinec u Lúky' },
+    { x: -674, z: -8, w: 10.6, d: 8.0, h: 4.9, roofH: 3.0, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true, name: 'Obecný dom' },
+    { x: -642, z: -8, w: 9.2, d: 7.4, h: 4.2, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 3, hasPorch: false, name: 'Stolárstvo' },
+
+    // Row 4: South side of Main EW Road (z = 10), facing North (rotY = Math.PI) — 4 houses (including Smithy!)
+    { x: -768, z: 28, w: 9.0, d: 7.4, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: false, hasHay: true, name: 'Západný dom' },
+    { x: -736, z: 28, w: 10.4, d: 8.0, h: 4.6, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 2, hasPorch: true, name: 'Kováčska dielňa' },
+    { x: -674, z: 28, w: 10.2, d: 7.8, h: 4.8, roofH: 2.9, rotY: Math.PI, wallIdx: 0, roofIdx: 1, hasPorch: true, name: 'Obchod so zmiešaným tovarom' },
+    { x: -642, z: 28, w: 9.4, d: 7.4, h: 4.2, roofH: 2.7, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: false, name: 'Východný domček' },
+
+    // Row 5: North side of South Lane (z = 68), facing South (rotY = 0) — 2 spacious houses
+    { x: -748, z: 51, w: 9.4, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true, name: 'Obuvníctvo' },
+    { x: -662, z: 51, w: 9.2, d: 7.2, h: 4.2, roofH: 2.6, rotY: 0, wallIdx: 2, roofIdx: 0, hasPorch: true, name: 'Škola na lúke' },
+
+    // Row 6: South side of South Lane (z = 68), facing North (rotY = Math.PI) — 4 farmhouses
+    { x: -766, z: 85, w: 9.6, d: 7.6, h: 4.2, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: true, hasHay: true, name: 'Južný statok' },
+    { x: -732, z: 85, w: 8.8, d: 7.0, h: 4.0, roofH: 2.5, rotY: Math.PI, wallIdx: 5, roofIdx: 3, hasPorch: false, name: 'Rybárska chalupa' },
+    { x: -678, z: 85, w: 9.0, d: 7.2, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: true, name: 'Dom pri lúke' },
+    { x: -644, z: 85, w: 9.6, d: 7.6, h: 4.3, roofH: 2.8, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: true, hasHay: true, name: 'Pastiersky dom' },
+  ];
+  westVillageHouses.forEach(addMeadowHouse);
+
+  // Central stone village well in the middle of the square
+  const wellG = new THREE.Group();
+  wellG.position.set(westCx, westY, westCz);
+  const wellBase = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.7, 1.15, 12), cottageStoneMat);
+  wellBase.position.y = 0.575;
+  wellBase.castShadow = true;
+  wellBase.receiveShadow = true;
+  wellG.add(wellBase);
+  const wellWater = new THREE.Mesh(
+    new THREE.CircleGeometry(1.22, 12),
+    new THREE.MeshPhysicalMaterial({ color: 0x2d6c80, roughness: 0.08, metalness: 0.1 })
+  );
+  wellWater.rotation.x = -Math.PI / 2;
+  wellWater.position.y = 0.85;
+  wellG.add(wellWater);
+  for (const sx of [-1.25, 1.25]) {
+    const wp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.5, 0.18), cottageTrimMat);
+    wp.position.set(sx, 1.8, 0);
+    wp.castShadow = true;
+    wellG.add(wp);
+  }
+  const wellRoofGeo = new THREE.ConeGeometry(2.1, 1.25, 4);
+  wellRoofGeo.rotateY(Math.PI / 4);
+  const wellRoof = new THREE.Mesh(wellRoofGeo, cottageRoofMats[0]);
+  wellRoof.position.y = 3.45;
+  wellRoof.castShadow = true;
+  wellG.add(wellRoof);
+  westVillageGroup.add(wellG);
+  colliders.push({
+    minX: westCx - 1.75,
+    maxX: westCx + 1.75,
+    minZ: westCz - 1.75,
+    maxZ: westCz + 1.75,
+    maxY: westY + 4.1,
+  });
+
+  // Village banner flagpole near the square corner
+  addFlagPole(westCx + 10.5, westCz - 10.5, 7.6, 2.3, 1.35, 0x3b7d4e, 815, 0.4);
+
+  // Cozy wooden benches facing the square well
+  [
+    [westCx - 6.2, westCz, Math.PI / 2],
+    [westCx + 6.2, westCz, -Math.PI / 2],
+    [westCx, westCz - 6.2, 0],
+    [westCx, westCz + 6.2, Math.PI],
+  ].forEach(([bx, bz, bry]) => {
+    const bench = new THREE.Group();
+    bench.position.set(bx, westY, bz);
+    bench.rotation.y = bry;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, 0.55), cottageTrimMat);
+    seat.position.y = 0.52;
+    seat.castShadow = true;
+    bench.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.48, 0.1), cottageTrimMat);
+    back.position.set(0, 0.88, -0.22);
+    back.castShadow = true;
+    bench.add(back);
+    for (const lx of [-0.95, 0.95]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 0.46), cottageTrimMat);
+      leg.position.set(lx, 0.26, 0);
+      bench.add(leg);
+    }
+    westVillageGroup.add(bench);
+  });
+
+  // Register the western meadow village as a named map location
+  locations.push({
+    name: 'Západná Lúka',
+    type: 'town',
+    x: westCx,
+    z: westCz,
+    radius: 95,
+  });
+
   // Water trough outside the Hotel / Saloon edge
   const trough = new THREE.Group();
   trough.position.set(8.6, 0, -1.0);
@@ -3384,6 +3780,7 @@ export function createWesternTown() {
     // Leave narrow northern pass & western serpentine switchbacks clear for riding
     if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 11) continue;
     if (getSerpentineInfo(vx, vz).serpNorm < 1.85) continue;
+    if (isInWestVillageClearance(vx, vz, 18)) continue;
     if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.55) continue;
     // On the east side keep forests ultra dense; elsewhere keep organic groves with clearings
     const eastF = getEastForestFactor(vx, vz);
@@ -3465,6 +3862,7 @@ export function createWesternTown() {
     if (gFactor < 0.42) continue;
     if (vz > -410 && Math.abs(vx - getValleyPassCenterX(vz)) < 12) continue;
     if (getSerpentineInfo(vx, vz).serpNorm < 1.95) continue;
+    if (isInWestVillageClearance(vx, vz, 14)) continue;
     if (vz < 430 && getStreamInfo(vx, vz).streamNorm < 1.5) continue;
 
     const vy = sampleTerrainY(vx, vz);
@@ -3644,6 +4042,7 @@ export function createWesternTown() {
       if (st.streamNorm < minStreamNorm) return null;
     }
     if (getSerpentineInfo(wx, wz).serpNorm < 1.45) return null;
+    if (isOnWestVillageRoad(wx, wz, 2.5)) return null;
     const vy = sampleTerrainY(wx, wz);
     if (vy > maxElev || vy < WATER_LEVEL + 0.35) return null;
     if (maxSlope < 1.0) {
@@ -3804,7 +4203,7 @@ export function createWesternTown() {
             const wz = (cz + hash2D(cx, cz, salt + 2)) * tCell;
             if (wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 11.5) continue;
             const spot = canSpawnGreen(wx, wz, 0.42, 1.38, 1.55, 34, 0.46);
-            if (!spot) continue;
+            if (!spot || isInWestVillageClearance(wx, wz, 16)) continue;
             const edgeFade = 1 - smoothstep(maxDist - 26, maxDist, Math.hypot(wx - fx, wz - fz));
             if (edgeFade < 0.08) continue;
 
@@ -3832,7 +4231,7 @@ export function createWesternTown() {
             const wz = (cz + hash2D(cx, cz, osalt + 2)) * tCell;
             if (wz > -410 && Math.abs(wx - getValleyPassCenterX(wz)) < 12.5) continue;
             const spot = canSpawnGreen(wx, wz, 0.4, 1.36, 1.5, 28, 0.38);
-            if (!spot) continue;
+            if (!spot || isInWestVillageClearance(wx, wz, 14)) continue;
             const edgeFade = 1 - smoothstep(maxDist - 26, maxDist, Math.hypot(wx - fx, wz - fz));
             if (edgeFade < 0.08) continue;
 
@@ -3886,6 +4285,7 @@ export function createWesternTown() {
             const salt = k * 71 + 701;
             const wx = (cx + hash2D(cx, cz, salt)) * rCell;
             const wz = (cz + hash2D(cx, cz, salt + 1)) * rCell;
+            if (isInWestVillageClearance(wx, wz, 6)) continue;
             const stNorm = wz < 430 ? getStreamInfo(wx, wz).streamNorm : 99;
             const prob = stNorm < 2.2 ? 0.85 : 0.32;
             if (hash2D(cx, cz, salt + 2) > prob) continue;
