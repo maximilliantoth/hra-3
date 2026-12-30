@@ -2853,7 +2853,7 @@ export function createWesternTown() {
   });
 
   // =========================================================================
-  // --- LARGE WESTERN MEADOW VILLAGE (24 houses + square) ---
+  // --- LARGE WESTERN MEADOW VILLAGE (20 western houses + church + square) ---
   // =========================================================================
   const westVillageGroup = new THREE.Group();
   group.add(westVillageGroup);
@@ -3012,253 +3012,242 @@ export function createWesternTown() {
     });
   }
 
-  // Shared cottage materials (varied charming country palettes)
-  const cottageWallMats = [
-    new THREE.MeshStandardMaterial({ color: 0xeae0cc, roughness: 0.88, metalness: 0.02 }), // warm cream plaster
-    new THREE.MeshStandardMaterial({ color: 0xc8a982, roughness: 0.90, metalness: 0.02 }), // honey timber
-    new THREE.MeshStandardMaterial({ color: 0xd5dfc9, roughness: 0.88, metalness: 0.02 }), // soft sage plaster
-    new THREE.MeshStandardMaterial({ color: 0xdcc2a8, roughness: 0.90, metalness: 0.02 }), // warm sand stucco
-    new THREE.MeshStandardMaterial({ color: 0xb99672, roughness: 0.92, metalness: 0.02 }), // aged oak cabin
-    new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.88, metalness: 0.02 }), // pale slate-blue
-  ];
-  const cottageRoofMats = [
-    new THREE.MeshStandardMaterial({ color: 0x8b4632, roughness: 0.86, metalness: 0.04 }), // terracotta tile
-    new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.92, metalness: 0.02 }), // cedar shingle
-    new THREE.MeshStandardMaterial({ color: 0x454f52, roughness: 0.84, metalness: 0.08 }), // dark slate
-    new THREE.MeshStandardMaterial({ color: 0x6e4b36, roughness: 0.90, metalness: 0.03 }), // warm brown shingle
-  ];
+  // Shared materials for square well & benches
   const cottageStoneMat = new THREE.MeshStandardMaterial({ color: 0x7c7972, roughness: 0.95, metalness: 0.02 });
   const cottageTrimMat = new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 0.88, metalness: 0.02 });
-  const cottageDoorMat = new THREE.MeshStandardMaterial({ color: 0x4b3220, roughness: 0.86, metalness: 0.04 });
-  const cottageWinMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4d5a,
-    emissive: 0xd9a85b,
-    emissiveIntensity: 0.35,
-    roughness: 0.28,
-    metalness: 0.15,
-  });
-  const cottageHayMat = new THREE.MeshStandardMaterial({ color: 0xc8aa58, roughness: 0.96, metalness: 0.0 });
+  const wellRoofMat = new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.92, metalness: 0.02 });
 
-  // Helper to build a varied pitched-roof meadow cottage/house
-  function addMeadowHouse(cfg) {
-    const {
-      x,
-      z,
-      w,
-      d,
-      h,
-      roofH,
-      rotY = 0,
-      wallIdx = 0,
-      roofIdx = 0,
-      hasPorch = false,
-      hasChimney = true,
-      hasHay = false,
-    } = cfg;
+  // Helper to place a western building on elevated terrain (westY) and shift all bounds
+  function placeWestWesternBuilding(cfg) {
+    const gy = sampleTerrainY(cfg.x, cfg.z);
+    const built = createWesternBuilding(cfg, shared);
+    built.group.position.y = gy;
+    westVillageGroup.add(built.group);
 
-    const g = new THREE.Group();
-    const gy = sampleTerrainY(x, z);
-    g.position.set(x, gy, z);
-    g.rotation.y = rotY;
-
-    const wallMat = cottageWallMats[wallIdx % cottageWallMats.length];
-    const roofMat = cottageRoofMats[roofIdx % cottageRoofMats.length];
-
-    // Stone foundation plinth (sinks 0.45m below ground so no floating corners on gentle slopes)
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.9, d + 0.35), cottageStoneMat);
-    plinth.position.y = 0.05;
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    g.add(plinth);
-
-    // Main wall body
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-    body.position.y = 0.45 + h * 0.5;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    g.add(body);
-
-    // Corner timber beams for cozy rustic detail
-    const beamGeo = new THREE.BoxGeometry(0.24, h + 0.04, 0.24);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const beam = new THREE.Mesh(beamGeo, cottageTrimMat);
-        beam.position.set(sx * (w * 0.5 - 0.08), 0.45 + h * 0.5, sz * (d * 0.5 - 0.08));
-        g.add(beam);
+    built.collider.maxY += gy;
+    colliders.push(built.collider);
+    if (built.extraColliders) {
+      for (let i = 0; i < built.extraColliders.length; i++) {
+        built.extraColliders[i].maxY += gy;
+        colliders.push(built.extraColliders[i]);
       }
     }
-
-    // Pitched gable roof using extruded triangle shape along X axis
-    const overhangX = 0.55;
-    const overhangZ = 0.65;
-    const roofShape = new THREE.Shape();
-    roofShape.moveTo(-(d * 0.5 + overhangZ), 0);
-    roofShape.lineTo(0, roofH);
-    roofShape.lineTo(d * 0.5 + overhangZ, 0);
-    roofShape.closePath();
-
-    const roofGeo = new THREE.ExtrudeGeometry(roofShape, {
-      depth: w + overhangX * 2,
-      bevelEnabled: false,
-    });
-    roofGeo.rotateY(Math.PI / 2);
-    roofGeo.translate(-(w * 0.5 + overhangX), 0.45 + h - 0.05, 0);
-    const roofMesh = new THREE.Mesh(roofGeo, roofMat);
-    roofMesh.castShadow = true;
-    roofMesh.receiveShadow = true;
-    g.add(roofMesh);
-
-    // Front gable triangle infill so side walls close cleanly up to the ridge
-    const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(w + overhangX * 2 + 0.08, 0.22, 0.28), cottageTrimMat);
-    ridgeCap.position.set(0, 0.45 + h + roofH - 0.05, 0);
-    g.add(ridgeCap);
-
-    // Door (on +Z local face)
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.25, 0.16), cottageDoorMat);
-    door.position.set(0, 0.45 + 1.125, d * 0.5 + 0.02);
-    g.add(door);
-    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.38, 2.4, 0.1), cottageTrimMat);
-    doorFrame.position.set(0, 0.45 + 1.2, d * 0.5 + 0.01);
-    g.add(doorFrame);
-
-    // Windows (front, back, and sides)
-    const winW = 1.05;
-    const winH = 1.15;
-    const winY = 0.45 + Math.min(h * 0.55, 2.15);
-    const frontOffsets = w >= 8.4 ? [-w * 0.30, w * 0.30] : [-w * 0.28, w * 0.28];
-    frontOffsets.forEach((wx) => {
-      const wf = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.18, winH + 0.18, 0.08), cottageTrimMat);
-      wf.position.set(wx, winY, d * 0.5 + 0.02);
-      g.add(wf);
-      const wg = new THREE.Mesh(new THREE.BoxGeometry(winW, winH, 0.12), cottageWinMat);
-      wg.position.set(wx, winY, d * 0.5 + 0.03);
-      g.add(wg);
-
-      // Rear window
-      const wb = wf.clone();
-      wb.position.z = -(d * 0.5 + 0.02);
-      g.add(wb);
-      const wbg = wg.clone();
-      wbg.position.z = -(d * 0.5 + 0.03);
-      g.add(wbg);
-    });
-    // Side windows
-    for (const sx of [-1, 1]) {
-      const swf = new THREE.Mesh(new THREE.BoxGeometry(0.08, winH + 0.18, winW + 0.18), cottageTrimMat);
-      swf.position.set(sx * (w * 0.5 + 0.02), winY, 0);
-      g.add(swf);
-      const swg = new THREE.Mesh(new THREE.BoxGeometry(0.12, winH, winW), cottageWinMat);
-      swg.position.set(sx * (w * 0.5 + 0.03), winY, 0);
-      g.add(swg);
+    built.walkable.y += gy;
+    walkables.push(built.walkable);
+    locations.push(built.location);
+    if (built.batwingDoors) {
+      built.doorWorld.y += gy;
+      batwingRefs.push({ doors: built.batwingDoors, worldPos: built.doorWorld });
     }
 
-    // Optional covered front porch
-    if (hasPorch) {
-      const porchD = 2.0;
-      const porchW = w * 0.84;
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.28, porchD), cottageTrimMat);
-      deck.position.set(0, 0.34, d * 0.5 + porchD * 0.5);
-      deck.receiveShadow = true;
-      g.add(deck);
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(porchW + 0.4, 0.18, porchD + 0.3), roofMat);
-      awning.position.set(0, 0.45 + Math.min(h - 0.55, 2.85), d * 0.5 + porchD * 0.5);
-      awning.rotation.x = 0.18;
-      awning.castShadow = true;
-      g.add(awning);
-      const postH = Math.min(h - 0.65, 2.7);
-      for (const px of [-porchW * 0.45, 0, porchW * 0.45]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, postH, 0.18), cottageTrimMat);
-        post.position.set(px, 0.45 + postH * 0.5, d * 0.5 + porchD - 0.18);
-        post.castShadow = true;
-        g.add(post);
-      }
-    }
-
-    // Stone chimney
-    if (hasChimney) {
-      const chimH = h + roofH + 0.8;
-      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.85, chimH, 0.85), cottageStoneMat);
-      chim.position.set(w * 0.28, 0.45 + chimH * 0.5 - 0.3, -d * 0.18);
-      chim.castShadow = true;
-      g.add(chim);
-      const chimCap = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.22, 1.12), cottageStoneMat);
-      chimCap.position.set(w * 0.28, 0.45 + chimH - 0.22, -d * 0.18);
-      g.add(chimCap);
-    }
-
-    // Optional hay bale beside outer farmhouses
-    if (hasHay) {
-      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.25, 10), cottageHayMat);
-      bale.rotation.z = Math.PI / 2;
-      bale.position.set(-(w * 0.5 + 1.35), 0.72, -d * 0.15);
-      bale.castShadow = true;
-      bale.receiveShadow = true;
-      g.add(bale);
-    }
-
-    westVillageGroup.add(g);
-
-    // Axis-aligned collider (all cottages use 0 or Math.PI rotation so W/D align cleanly)
-    const porchExtra = hasPorch ? 1.8 : 0;
-    const zMinOff = rotY === 0 ? -d * 0.5 - 0.2 : -d * 0.5 - porchExtra - 0.2;
-    const zMaxOff = rotY === 0 ? d * 0.5 + porchExtra + 0.2 : d * 0.5 + 0.2;
-    colliders.push({
-      minX: x - w * 0.5 - 0.25,
-      maxX: x + w * 0.5 + 0.25,
-      minZ: z + zMinOff,
-      maxZ: z + zMaxOff,
-      maxY: gy + h + roofH + 0.5,
-    });
-
-    // Register on minimap & world map (no name label)
     mapData.buildings.push({
-      x,
-      z,
-      w,
-      d,
-      rotY,
+      x: cfg.x,
+      z: cfg.z,
+      w: cfg.width || 9.5,
+      d: cfg.depth || 7.5,
+      rotY: cfg.rotY || 0,
+      isSaloon: !!cfg.isSaloon,
     });
   }
 
-  // 24 distinct cottages & farmhouses arranged along the 4 streets
+  // 20 western-style houses: 5 three-story, 8 two-story, and 7 one-story buildings
   const westVillageHouses = [
-    // Row 1: North side of North Lane (z = -54), facing South (rotY = 0) — 6 houses
-    { x: -768, z: -64, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true, hasHay: true },
-    { x: -742, z: -64, w: 8.6, d: 7.0, h: 3.9, roofH: 2.5, rotY: 0, wallIdx: 2, roofIdx: 1, hasPorch: false },
-    { x: -720, z: -64, w: 9.0, d: 7.2, h: 4.2, roofH: 2.8, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true },
-    { x: -690, z: -64, w: 9.4, d: 7.4, h: 4.3, roofH: 2.9, rotY: 0, wallIdx: 3, roofIdx: 0, hasPorch: true },
-    { x: -668, z: -64, w: 8.4, d: 6.8, h: 3.8, roofH: 2.4, rotY: 0, wallIdx: 4, roofIdx: 3, hasPorch: false },
-    { x: -642, z: -64, w: 9.0, d: 7.2, h: 4.0, roofH: 2.6, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true, hasHay: true },
+    // --- Row 1: North side of North Lane (z = -61), facing South (rotY = 0) — 4 houses ---
+    {
+      name: 'Západná chalupa',
+      subtitle: '1-poschodový westernový dom',
+      x: -762, z: -61.0, rotY: 0, width: 9.2, depth: 7.2, floors: 1, floorHeight: 3.3,
+      wallHex: '#856343', trimHex: '#422c1b', shutterHex: '#465448', roofHex: '#4b3424',
+      porchDepth: 2.2, falseFrontStyle: 'gable', hasSecondBalcony: false, seed: 201,
+    },
+    {
+      name: 'Dedinská lekáreň',
+      subtitle: '2-poschodový westernový dom',
+      x: -732, z: -61.0, rotY: 0, width: 9.4, depth: 7.4, floors: 2, floorHeight: 3.25,
+      wallHex: '#6f7f69', trimHex: '#3f3023', shutterHex: '#4c3a2b', roofHex: '#3e332b',
+      porchDepth: 2.4, falseFrontStyle: 'stepped', hasSecondBalcony: true, seed: 202,
+    },
+    {
+      name: 'Krajčírstvo',
+      subtitle: '2-poschodový obchod',
+      x: -678, z: -61.0, rotY: 0, width: 9.4, depth: 7.4, floors: 2, floorHeight: 3.25,
+      wallHex: '#a68256', trimHex: '#49311f', shutterHex: '#3d5146', roofHex: '#4e3726',
+      porchDepth: 2.4, falseFrontStyle: 'flat', hasSecondBalcony: false, hasAwning: true,
+      awningColors: ['#2f5a44', '#e8dcc2'], seed: 203,
+    },
+    {
+      name: 'Dom zlatokopa',
+      subtitle: '1-poschodový westernový dom',
+      x: -648, z: -61.0, rotY: 0, width: 8.8, depth: 7.0, floors: 1, floorHeight: 3.3,
+      wallHex: '#7b6248', trimHex: '#3e291a', shutterHex: '#5a3a2a', roofHex: '#453225',
+      porchDepth: 2.1, falseFrontStyle: 'flat', hasSecondBalcony: false, seed: 204,
+    },
 
-    // Row 2: South side of North Lane (z = -48), facing North (rotY = Math.PI) — 4 houses
-    { x: -762, z: -31, w: 8.8, d: 7.0, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 1, roofIdx: 0, hasPorch: true },
-    { x: -732, z: -31, w: 9.2, d: 7.4, h: 4.1, roofH: 2.7, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: false },
-    { x: -678, z: -31, w: 8.8, d: 7.2, h: 4.0, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: true },
-    { x: -648, z: -31, w: 9.0, d: 7.0, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: false },
+    // --- Row 2: South side of North Lane (z = -35), facing North (rotY = Math.PI) — 2 houses ---
+    {
+      name: 'Stanica šerifa',
+      subtitle: '1-poschodový kamenný dom',
+      x: -736, z: -35.0, rotY: Math.PI, width: 9.6, depth: 7.2, floors: 1, floorHeight: 3.4,
+      wallHex: '#8e8274', trimHex: '#453020', shutterHex: '#3c4347', roofHex: '#3c3128',
+      porchDepth: 2.2, falseFrontStyle: 'flat', hasSecondBalcony: false, isStone: true, barredGround: true, seed: 205,
+    },
+    {
+      name: 'Hostinec U Dubu',
+      subtitle: '3-poschodový westernový dom',
+      x: -674, z: -35.0, rotY: Math.PI, width: 10.6, depth: 7.8, floors: 3, floorHeight: 3.25,
+      wallHex: '#8b533b', trimHex: '#432919', shutterHex: '#475449', roofHex: '#3d2c21',
+      porchDepth: 2.5, falseFrontStyle: 'gable', hasSecondBalcony: true, hasHoist: true, seed: 206,
+    },
 
-    // Row 3: North side of Main EW Road (z = 10), facing South (rotY = 0) — 4 houses
-    { x: -768, z: -8, w: 9.4, d: 7.6, h: 4.4, roofH: 2.8, rotY: 0, wallIdx: 4, roofIdx: 1, hasPorch: true },
-    { x: -736, z: -8, w: 11.2, d: 8.4, h: 5.2, roofH: 3.1, rotY: 0, wallIdx: 0, roofIdx: 0, hasPorch: true },
-    { x: -674, z: -8, w: 10.6, d: 8.0, h: 4.9, roofH: 3.0, rotY: 0, wallIdx: 5, roofIdx: 2, hasPorch: true },
-    { x: -642, z: -8, w: 9.2, d: 7.4, h: 4.2, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 3, hasPorch: false },
+    // --- Row 3: North side of Main E-W Road (z = -5.5), facing South (rotY = 0) — 4 houses ---
+    {
+      name: 'Kupecký dom',
+      subtitle: '2-poschodový obchod',
+      x: -768, z: -5.5, rotY: 0, width: 9.6, depth: 7.6, floors: 2, floorHeight: 3.25,
+      wallHex: '#9b744c', trimHex: '#482e1c', shutterHex: '#3a4e43', roofHex: '#4a3323',
+      porchDepth: 2.4, falseFrontStyle: 'flat', hasSecondBalcony: false, hasAwning: true,
+      awningColors: ['#2e5241', '#e6d8be'], seed: 207,
+    },
+    {
+      name: 'Saloon U Divokého Koňa',
+      subtitle: '3-poschodový saloon',
+      x: -736, z: -5.5, rotY: 0, width: 11.4, depth: 8.2, floors: 3, floorHeight: 3.35,
+      wallHex: '#7d4a2f', trimHex: '#3d2214', shutterHex: '#593323', roofHex: '#39281d',
+      porchDepth: 2.6, falseFrontStyle: 'saloon', hasSecondBalcony: true, isSaloon: true, seed: 208,
+    },
+    {
+      name: 'Grand Hotel',
+      subtitle: '3-poschodový hotel',
+      x: -674, z: -5.5, rotY: 0, width: 11.0, depth: 8.0, floors: 3, floorHeight: 3.3,
+      wallHex: '#b89872', trimHex: '#4b321f', shutterHex: '#46544a', roofHex: '#473324',
+      porchDepth: 2.6, falseFrontStyle: 'cornice', hasSecondBalcony: true, seed: 209,
+    },
+    {
+      name: 'Všeobecný obchod',
+      subtitle: '2-poschodový obchod',
+      x: -642, z: -5.5, rotY: 0, width: 9.8, depth: 7.6, floors: 2, floorHeight: 3.25,
+      wallHex: '#886646', trimHex: '#462d1b', shutterHex: '#6b3828', roofHex: '#423023',
+      porchDepth: 2.4, falseFrontStyle: 'stepped', hasSecondBalcony: false, hasAwning: true,
+      hasHoist: true, awningColors: ['#8c3728', '#e8d7b6'], seed: 210,
+    },
 
-    // Row 4: South side of Main EW Road (z = 10), facing North (rotY = Math.PI) — 4 houses
-    { x: -768, z: 28, w: 9.0, d: 7.4, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 2, roofIdx: 3, hasPorch: false, hasHay: true },
-    { x: -736, z: 28, w: 10.4, d: 8.0, h: 4.6, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 2, hasPorch: true },
-    { x: -674, z: 28, w: 10.2, d: 7.8, h: 4.8, roofH: 2.9, rotY: Math.PI, wallIdx: 0, roofIdx: 1, hasPorch: true },
-    { x: -642, z: 28, w: 9.4, d: 7.4, h: 4.2, roofH: 2.7, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: false },
+    // --- Row 4: South side of Main E-W Road (z = 25.5), facing North (rotY = Math.PI) — 4 houses ---
+    {
+      name: 'Telegraf a holičstvo',
+      subtitle: '2-poschodový dom',
+      x: -768, z: 25.5, rotY: Math.PI, width: 9.4, depth: 7.4, floors: 2, floorHeight: 3.25,
+      wallHex: '#6e7678', trimHex: '#3c2b1f', shutterHex: '#4c3a2b', roofHex: '#38302b',
+      porchDepth: 2.3, falseFrontStyle: 'gable', hasSecondBalcony: true, hasSideStairs: true, seed: 211,
+    },
+    {
+      name: 'Dedinská banka',
+      subtitle: '3-poschodová kamenná banka',
+      x: -736, z: 25.5, rotY: Math.PI, width: 10.6, depth: 8.0, floors: 3, floorHeight: 3.3,
+      wallHex: '#a89378', trimHex: '#47301e', shutterHex: '#3b4a42', roofHex: '#433529',
+      porchDepth: 2.5, falseFrontStyle: 'cornice', hasSecondBalcony: true, isStone: true, barredGround: true, seed: 212,
+    },
+    {
+      name: 'Penzión a sklad',
+      subtitle: '3-poschodový penzión',
+      x: -674, z: 25.5, rotY: Math.PI, width: 10.4, depth: 7.8, floors: 3, floorHeight: 3.25,
+      wallHex: '#74543a', trimHex: '#3c2516', shutterHex: '#465448', roofHex: '#3e2d20',
+      porchDepth: 2.5, falseFrontStyle: 'stepped', hasSecondBalcony: true, hasSideStairs: true, seed: 213,
+    },
+    {
+      name: 'Sedlárska dielňa',
+      subtitle: '2-poschodový dom',
+      x: -642, z: 25.5, rotY: Math.PI, width: 9.4, depth: 7.4, floors: 2, floorHeight: 3.25,
+      wallHex: '#9a5a3d', trimHex: '#442a18', shutterHex: '#424c4a', roofHex: '#453123',
+      porchDepth: 2.3, falseFrontStyle: 'flat', hasSecondBalcony: false, hasAwning: true,
+      awningColors: ['#6e3a23', '#e5d5b6'], seed: 214,
+    },
 
-    // Row 5: North side of South Lane (z = 68), facing South (rotY = 0) — 2 spacious houses
-    { x: -748, z: 51, w: 9.4, d: 7.4, h: 4.1, roofH: 2.7, rotY: 0, wallIdx: 1, roofIdx: 2, hasPorch: true },
-    { x: -662, z: 51, w: 9.2, d: 7.2, h: 4.2, roofH: 2.6, rotY: 0, wallIdx: 2, roofIdx: 0, hasPorch: true },
+    // --- Row 5: North side of South Lane (z = 55), facing South (rotY = 0) — 2 houses ---
+    {
+      name: 'Kolárska dielňa',
+      subtitle: '2-poschodový dom',
+      x: -742, z: 55.0, rotY: 0, width: 9.6, depth: 7.4, floors: 2, floorHeight: 3.25,
+      wallHex: '#8c6a47', trimHex: '#472f1d', shutterHex: '#485247', roofHex: '#483222',
+      porchDepth: 2.3, falseFrontStyle: 'gable', hasSecondBalcony: true, seed: 215,
+    },
+    {
+      name: 'Dedinská pekáreň',
+      subtitle: '1-poschodový obchod',
+      x: -668, z: 55.0, rotY: 0, width: 9.2, depth: 7.2, floors: 1, floorHeight: 3.3,
+      wallHex: '#b39b7a', trimHex: '#4b3320', shutterHex: '#6e452f', roofHex: '#4b3526',
+      porchDepth: 2.2, falseFrontStyle: 'stepped', hasSecondBalcony: false, hasAwning: true,
+      awningColors: ['#96452e', '#eadbc0'], seed: 216,
+    },
 
-    // Row 6: South side of South Lane (z = 68), facing North (rotY = Math.PI) — 4 farmhouses
-    { x: -766, z: 85, w: 9.6, d: 7.6, h: 4.2, roofH: 2.8, rotY: Math.PI, wallIdx: 3, roofIdx: 1, hasPorch: true, hasHay: true },
-    { x: -732, z: 85, w: 8.8, d: 7.0, h: 4.0, roofH: 2.5, rotY: Math.PI, wallIdx: 5, roofIdx: 3, hasPorch: false },
-    { x: -678, z: 85, w: 9.0, d: 7.2, h: 4.1, roofH: 2.6, rotY: Math.PI, wallIdx: 0, roofIdx: 2, hasPorch: true },
-    { x: -644, z: 85, w: 9.6, d: 7.6, h: 4.3, roofH: 2.8, rotY: Math.PI, wallIdx: 4, roofIdx: 0, hasPorch: true, hasHay: true },
+    // --- Row 6: South side of South Lane (z = 81), facing North (rotY = Math.PI) — 4 houses ---
+    {
+      name: 'Rančerský dom',
+      subtitle: '1-poschodový westernový dom',
+      x: -762, z: 81.0, rotY: Math.PI, width: 9.2, depth: 7.2, floors: 1, floorHeight: 3.3,
+      wallHex: '#7e5b3f', trimHex: '#3f2a1a', shutterHex: '#465448', roofHex: '#443022',
+      porchDepth: 2.2, falseFrontStyle: 'flat', hasSecondBalcony: false, seed: 217,
+    },
+    {
+      name: 'Kancelária stajní',
+      subtitle: '2-poschodový dom',
+      x: -732, z: 81.0, rotY: Math.PI, width: 9.4, depth: 7.4, floors: 2, floorHeight: 3.25,
+      wallHex: '#6b533e', trimHex: '#3b2819', shutterHex: '#524032', roofHex: '#3d2c20',
+      porchDepth: 2.3, falseFrontStyle: 'flat', hasSecondBalcony: true, hasHoist: true, seed: 218,
+    },
+    {
+      name: 'Kováčska chalupa',
+      subtitle: '1-poschodový kamenný dom',
+      x: -678, z: 81.0, rotY: Math.PI, width: 9.0, depth: 7.2, floors: 1, floorHeight: 3.3,
+      wallHex: '#82786d', trimHex: '#3f2b1c', shutterHex: '#3e4245', roofHex: '#3a3028',
+      porchDepth: 2.1, falseFrontStyle: 'gable', hasSecondBalcony: false, isStone: true, seed: 219,
+    },
+    {
+      name: 'Dom usadlíka',
+      subtitle: '1-poschodový westernový dom',
+      x: -648, z: 81.0, rotY: Math.PI, width: 9.2, depth: 7.2, floors: 1, floorHeight: 3.3,
+      wallHex: '#94724e', trimHex: '#472f1d', shutterHex: '#435347', roofHex: '#4a3525',
+      porchDepth: 2.2, falseFrontStyle: 'stepped', hasSecondBalcony: false, hasAwning: true,
+      awningColors: ['#5f432c', '#e5d4b7'], seed: 220,
+    },
   ];
-  westVillageHouses.forEach(addMeadowHouse);
+  westVillageHouses.forEach(placeWestWesternBuilding);
+
+  // Iconic whitewashed Western wooden church framing the north end of the Main N-S street
+  const westChurchY = sampleTerrainY(westCx, -90);
+  const westChurch = createWesternChurch(
+    {
+      x: westCx,
+      z: -90,
+      rotY: 0,
+      width: 6.8,
+      depth: 9.8,
+      wallH: 4.8,
+      porchDepth: 2.2,
+    },
+    shared
+  );
+  westChurch.group.position.y = westChurchY;
+  westVillageGroup.add(westChurch.group);
+  westChurch.collider.maxY += westChurchY;
+  colliders.push(westChurch.collider);
+  westChurch.walkable.y += westChurchY;
+  walkables.push(westChurch.walkable);
+  locations.push({
+    name: 'Kostol v západnej dedine',
+    subtitle: 'Drevený kostol',
+    x: westChurch.location.x,
+    z: westChurch.location.z,
+    radius: westChurch.location.radius,
+  });
+  mapData.buildings.push({
+    name: 'Drevený Kostolík',
+    x: westCx,
+    z: -90,
+    w: 6.8,
+    d: 9.8,
+    rotY: 0,
+    isChurch: true,
+  });
 
   // Central stone village well in the middle of the square
   const wellG = new THREE.Group();
@@ -3283,7 +3272,7 @@ export function createWesternTown() {
   }
   const wellRoofGeo = new THREE.ConeGeometry(2.1, 1.25, 4);
   wellRoofGeo.rotateY(Math.PI / 4);
-  const wellRoof = new THREE.Mesh(wellRoofGeo, cottageRoofMats[0]);
+  const wellRoof = new THREE.Mesh(wellRoofGeo, wellRoofMat);
   wellRoof.position.y = 3.45;
   wellRoof.castShadow = true;
   wellG.add(wellRoof);
@@ -4638,9 +4627,12 @@ export function createWesternTown() {
       if (tw.mesh.position.x < -46) tw.mesh.position.x = 46;
     }
 
-    // Gently sway the wooden church's bronze bell in the desert breeze
+    // Gently sway both wooden churches' bronze bells in the breeze
     if (church.bellPivot) {
       church.bellPivot.rotation.z = Math.sin(elapsed * 1.15) * 0.08 + Math.sin(elapsed * 0.42) * 0.04;
+    }
+    if (westChurch.bellPivot) {
+      westChurch.bellPivot.rotation.z = Math.sin(elapsed * 1.05 + 0.9) * 0.08 + Math.sin(elapsed * 0.38) * 0.04;
     }
 
     // Step real-time Verlet cloth simulation across the whole world
